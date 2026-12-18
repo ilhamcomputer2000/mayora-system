@@ -1,0 +1,186 @@
+@import "tailwindcss";
+
+:root {
+  --bg-app: #f8fafc;
+  --bg-surface: #ffffff;
+  --border-subtle: #e2e8f0;
+  --border-input: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --sales-primary: #0f766e;
+  --sales-hover: #115e59;
+  --sales-tint: #f0fdfa;
+  --sales-border: #99f6e4;
+  --request-primary: #b45309;
+  --request-hover: #92400e;
+  --request-tint: #fffbeb;
+  --request-border: #fde68a;
+  --danger-primary: #be123c;
+  --danger-hover: #9f1239;
+}
+
+@theme inline {
+  --color-background: var(--bg-app);
+  --color-foreground: var(--text-primary);
+  --font-sans: var(--font-plus-jakarta), "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, monospace;
+}
+
+html,
+body {
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  overflow-x: clip;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Mencegah zoom otomatis input di iOS mobile dan menjaga kerapian fokus */
+input,
+select,
+textarea {
+  font-size: 16px;
+}
+
+@media (min-width: 768px) {
+  input,
+  select,
+  textarea {
+    font-size: 14px;
+  }
+}
+
+/* ============================================================
+   Transisi Halus & Micro-Interaction (GPU-composited, anti-slop)
+   ============================================================ */
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dialog-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dialog-overlay-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes dialog-content-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dialog-content-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+
+@keyframes nav-progress-slide {
+  0% {
+    transform: scaleX(0.08);
+    opacity: 1;
+  }
+  40% {
+    transform: scaleX(0.55);
+  }
+  80% {
+    transform: scaleX(0.84);
+  }
+  100% {
+    transform: scaleX(0.92);
+  }
+}
+
+.animate-page-enter {
+  animation: page-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dialog-overlay[data-state="open"] {
+  animation: dialog-overlay-in 160ms ease-out both;
+}
+
+.dialog-overlay[data-state="closed"] {
+  animation: dialog-overlay-out 130ms ease-in both;
+}
+
+.dialog-content[data-state="open"] {
+  animation: dialog-content-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dialog-content[data-state="closed"] {
+  animation: dialog-content-out 130ms ease-in both;
+}
+
+.nav-progress-bar {
+  transform-origin: left center;
+  animation: nav-progress-slide 1.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Umpan balik tekan halus untuk tombol aksi non-Button (tabs, stepper, nav link) */
+.pressable {
+  transition:
+    background-color 150ms ease-out,
+    color 150ms ease-out,
+    border-color 150ms ease-out,
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 150ms ease-out;
+}
+
+.pressable:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-page-enter,
+  .dialog-overlay[data-state="open"],
+  .dialog-overlay[data-state="closed"],
+  .dialog-content[data-state="open"],
+  .dialog-content[data-state="closed"],
+  .nav-progress-bar {
+    animation: none !important;
+  }
+
+  .pressable,
+  button,
+  a {
+    transition-duration: 0.01ms !important;
+  }
+
+  .pressable:active:not(:disabled),
+  button:active:not(:disabled) {
+    transform: none !important;
+  }
+}

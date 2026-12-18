@@ -1,0 +1,71 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { ClipboardList, History, LayoutDashboard } from "lucide-react";
+import { NotificationBell } from "@/components/layout/notification-bell";
+import { SignOutButton } from "@/components/layout/sign-out-button";
+import { cn } from "@/lib/utils";
+import type { Profile } from "@/types/database";
+
+export function SalesHeader({ profile }: { profile: Profile }) {
+  const pathname = usePathname();
+  const isInput = pathname === "/";
+  const isHistory = pathname === "/riwayat";
+
+  return (
+    <header className="sticky top-0 z-30 border-b border-[#E2E8F0] bg-white">
+      <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-2 px-3 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#0F766E] text-xs font-semibold text-white">
+            FO
+          </div>
+          <div className="min-w-0 leading-tight">
+            <p className="truncate text-sm font-semibold text-[#0F172A]">
+              Field-Ops
+            </p>
+            <p className="truncate text-xs text-[#475569]">{profile.full_name}</p>
+          </div>
+        </div>
+
+        <nav className="flex items-center gap-1" aria-label="Navigasi utama">
+          <Link
+            href="/"
+            className={cn(
+              "pressable inline-flex h-10 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium sm:px-3 sm:text-sm",
+              isInput
+                ? "bg-[#F1F5F9] text-[#0F172A]"
+                : "text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
+            )}
+          >
+            <ClipboardList className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span className="hidden xs:inline sm:inline">Input</span>
+          </Link>
+          <Link
+            href="/riwayat"
+            className={cn(
+              "pressable inline-flex h-10 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium sm:px-3 sm:text-sm",
+              isHistory
+                ? "bg-[#F1F5F9] text-[#0F172A]"
+                : "text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
+            )}
+          >
+            <History className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>Riwayat</span>
+          </Link>
+          {profile.role === "admin" && (
+            <Link
+              href="/admin"
+              className="pressable inline-flex h-10 items-center gap-1.5 rounded-md border border-[#E2E8F0] px-2.5 text-xs font-medium text-[#0F172A] hover:bg-[#F1F5F9] sm:px-3 sm:text-sm"
+            >
+              <LayoutDashboard className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              <span className="hidden sm:inline">Admin</span>
+            </Link>
+          )}
+          <NotificationBell userId={profile.id} role={profile.role} />
+          <SignOutButton />
+        </nav>
+      </div>
+    </header>
+  );
+}

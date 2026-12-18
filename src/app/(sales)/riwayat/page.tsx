@@ -1,0 +1,44 @@
+import { Info } from "lucide-react";
+import { SalesHistoryList } from "@/components/sales/sales-history-list";
+import { requireActiveUser } from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
+import type { TransactionWithItems } from "@/types/database";
+
+export const dynamic = "force-dynamic";
+
+export default async function SalesHistoryPage() {
+  const auth = await requireActiveUser();
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("transactions")
+    .select(
+      "id, type, sales_user_id, sales_name_snapshot, trx_date, notes, attachment_key, created_at, updated_at, transaction_items(id, transaction_id, product_id, sku_lama_snapshot, sku_baru_snapshot, nama_produk_snapshot, qty)"
+    )
+    .eq("sales_user_id", auth.userId)
+    .order("trx_date", { ascending: false })
+    .order("created_at", { ascending: false })
+    .limit(100);
+
+  return (
+    <div className="space-y-4">
+      <div className="space-y-1">
+        <h1 className="text-lg font-semibold text-[#0F172A]">Riwayat Saya</h1>
+        <p className="flex items-start gap-1.5 text-xs text-[#475569]">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]" strokeWidth={1.75} />
+          <span>
+            Data yang sudah dikirim terkunci. Hubungi Admin jika perlu revisi.
+          </span>
+        </p>
+      </div>
+
+      {error && (
+        <div className="rounded-md border border-[#FECDD3] bg-[#FFF1F2] p-3 text-sm text-[#BE123C]">
+          Gagal memuat riwayat transaksi: {error.message}
+        </div>
+      )}
+
+      <SalesHistoryList transactions={(data ?? []) as TransactionWithItems[]} />
+    </div>
+  );
+}

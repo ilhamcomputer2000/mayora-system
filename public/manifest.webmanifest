@@ -1,0 +1,18 @@
+{
+  "name": "Field-Ops Input Penjualan & Permintaan",
+  "short_name": "Field-Ops",
+  "description": "Aplikasi pencatatan penjualan dan permintaan barang lapangan.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F8FAFC",
+  "theme_color": "#0F766E",
+  "lang": "id",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

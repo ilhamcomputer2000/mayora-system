@@ -1,0 +1,1009 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  Download,
+  ExternalLink,
+  Eye,
+  Loader2,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+import { formatDateID, formatDateTimeWIB, getTodayWIB } from "@/lib/date";
+import { cn, formatNumber, normalizeSearch } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  TablePagination,
+  paginateItems,
+  type PageSize,
+} from "@/components/ui/table-pagination";
+import type { Product, TransactionType, TransactionWithItems } from "@/types/database";
+
+type RealtimeState = "connecting" | "live" | "disconnected";
+
+interface EditableItem {
+  product_id: string;
+  sku_baru: string;
+  nama_produk: string;
+  qty: number;
+}
+
+function wasEditedByAdmin(trx: Pick<TransactionWithItems, "created_at" | "updated_at">): boolean {
+  const createdMs = new Date(trx.created_at).getTime();
+  const updatedMs = new Date(trx.updated_at).getTime();
+  if (!Number.isFinite(createdMs) || !Number.isFinite(updatedMs)) return false;
+  return updatedMs - createdMs > 1000;
+}
+
+export function AdminDashboard({
+  initialTransactions,
+  products,
+}: {
+  initialTransactions: TransactionWithItems[];
+  products: Pick<Product, "id" | "sku_baru" | "sku_lama" | "nama_produk">[];
+}) {
+  const [transactions, setTransactions] =
+    useState<TransactionWithItems[]>(initialTransactions);
+  const [realtimeState, setRealtimeState] =
+    useState<RealtimeState>("connecting");
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    kind: "error" | "success";
+    text: string;
+  } | null>(null);
+
+  // Filter state
+  const [typeFilter, setTypeFilter] = useState<"all" | TransactionType>("all");
+  const [fromDate, setFromDate] = useState<string>("");
+  const [toDate, setToDate] = useState<string>("");
+  const [salesFilter, setSalesFilter] = useState<string>("");
+  const [searchText, setSearchText] = useState<string>("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<PageSize>(10);
+
+  // Modal detail / edit / hapus
+  const [detailTrx, setDetailTrx] = useState<TransactionWithItems | null>(null);
+  const [editTrx, setEditTrx] = useState<TransactionWithItems | null>(null);
+  const [editType, setEditType] = useState<TransactionType>("penjualan");
+  const [editDate, setEditDate] = useState<string>("");
+  const [editNotes, setEditNotes] = useState<string>("");
+  const [editItems, setEditItems] = useState<EditableItem[]>([]);
+  const [addProductId, setAddProductId] = useState<string>("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const [deleteTrx, setDeleteTrx] = useState<TransactionWithItems | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const fetchLatestTransactions = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setIsRefreshing(true);
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase
+        .from("transactions")
+        .select(
+          "id, type, sales_user_id, sales_name_snapshot, trx_date, notes, attachment_key, created_at, updated_at, transaction_items(id, transaction_id, product_id, sku_lama_snapshot, sku_baru_snapshot, nama_produk_snapshot, qty)"
+        )
+        .order("trx_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(300);
+
+      if (error) {
+        setFeedback({ kind: "error", text: `Gagal menyegarkan data: ${error.message}` });
+        return;
+      }
+      if (data) {
+        setTransactions(data as TransactionWithItems[]);
+      }
+    } finally {
+      if (showSpinner) setIsRefreshing(false);
+    }
+  }, []);
+
+  // Subscription Supabase Realtime dengan debounce & cleanup rapi
+  useEffect(() => {
+    const supabase = createClient();
+
+    const scheduleRefresh = () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = setTimeout(() => {
+        void fetchLatestTransactions(false);
+      }, 250);
+    };
+
+    const channel = supabase
+      .channel("admin-transactions-live")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "transactions" },
+        scheduleRefresh
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "transaction_items" },
+        scheduleRefresh
+      )
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          setRealtimeState("live");
+        } else if (
+          status === "CLOSED" ||
+          status === "CHANNEL_ERROR" ||
+          status === "TIMED_OUT"
+        ) {
+          setRealtimeState("disconnected");
+        } else {
+          setRealtimeState("connecting");
+        }
+      });
+
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+      supabase.removeChannel(channel);
+    };
+  }, [fetchLatestTransactions]);
+
+  // KPI Real Hari Ini (WIB)
+  const todayKpi = useMemo(() => {
+    const today = getTodayWIB();
+    const todayRows = transactions.filter((t) => t.trx_date === today);
+    let penjualanCount = 0;
+    let permintaanCount = 0;
+    let totalUnitQty = 0;
+    const salesSet = new Set<string>();
+
+    for (const trx of todayRows) {
+      if (trx.type === "penjualan") penjualanCount += 1;
+      else permintaanCount += 1;
+      salesSet.add(trx.sales_user_id);
+      for (const item of trx.transaction_items ?? []) {
+        totalUnitQty += item.qty;
+      }
+    }
+
+    return {
+      today,
+      penjualanCount,
+      permintaanCount,
+      totalUnitQty,
+      activeSalesCount: salesSet.size,
+    };
+  }, [transactions]);
+
+  const salesNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const trx of transactions) {
+      names.add(trx.sales_name_snapshot);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [transactions]);
+
+  const filteredTransactions = useMemo(() => {
+    const q = normalizeSearch(searchText);
+    return transactions.filter((trx) => {
+      if (typeFilter !== "all" && trx.type !== typeFilter) return false;
+      if (fromDate && trx.trx_date < fromDate) return false;
+      if (toDate && trx.trx_date > toDate) return false;
+      if (salesFilter && trx.sales_name_snapshot !== salesFilter) return false;
+      if (!q) return true;
+
+      const haystack = normalizeSearch(
+        [
+          trx.sales_name_snapshot,
+          trx.notes ?? "",
+          ...(trx.transaction_items ?? []).map(
+            (i) =>
+              `${i.sku_lama_snapshot ?? ""} ${i.sku_baru_snapshot} ${i.nama_produk_snapshot}`
+          ),
+        ].join(" ")
+      );
+      return haystack.includes(q);
+    });
+  }, [transactions, typeFilter, fromDate, toDate, salesFilter, searchText]);
+
+  const { pageItems: paginatedTransactions, safePage } = useMemo(
+    () => paginateItems(filteredTransactions, page, pageSize),
+    [filteredTransactions, page, pageSize]
+  );
+
+  const exportUrl = useMemo(() => {
+    const params = new URLSearchParams();
+    if (typeFilter !== "all") params.set("type", typeFilter);
+    if (fromDate) params.set("from", fromDate);
+    if (toDate) params.set("to", toDate);
+    if (salesFilter) params.set("sales", salesFilter);
+    if (searchText.trim()) params.set("q", searchText.trim());
+    const qs = params.toString();
+    return qs ? `/api/admin/export?${qs}` : "/api/admin/export";
+  }, [typeFilter, fromDate, toDate, salesFilter, searchText]);
+
+  function openEditModal(trx: TransactionWithItems) {
+    setEditTrx(trx);
+    setEditType(trx.type);
+    setEditDate(trx.trx_date);
+    setEditNotes(trx.notes ?? "");
+    setEditItems(
+      (trx.transaction_items ?? []).map((item) => ({
+        product_id: item.product_id,
+        sku_baru: item.sku_baru_snapshot,
+        nama_produk: item.nama_produk_snapshot,
+        qty: item.qty,
+      }))
+    );
+    setAddProductId("");
+    setFeedback(null);
+  }
+
+  function handleAddEditItem() {
+    if (!addProductId) return;
+    const found = products.find((p) => p.id === addProductId);
+    if (!found) return;
+    if (editItems.some((i) => i.product_id === found.id)) {
+      setEditItems((prev) =>
+        prev.map((i) =>
+          i.product_id === found.id ? { ...i, qty: i.qty + 1 } : i
+        )
+      );
+    } else {
+      setEditItems((prev) => [
+        ...prev,
+        {
+          product_id: found.id,
+          sku_baru: found.sku_baru,
+          nama_produk: found.nama_produk,
+          qty: 1,
+        },
+      ]);
+    }
+    setAddProductId("");
+  }
+
+  async function handleSaveEdit() {
+    if (!editTrx || savingEdit) return;
+    const validItems = editItems.filter((i) => Number.isInteger(i.qty) && i.qty > 0);
+    if (validItems.length === 0) {
+      setFeedback({
+        kind: "error",
+        text: "Minimal satu item dengan QTY > 0 wajib ada.",
+      });
+      return;
+    }
+
+    setSavingEdit(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/transactions/${editTrx.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: editType,
+          trx_date: editDate,
+          notes: editNotes.trim() || null,
+          items: validItems.map((i) => ({ product_id: i.product_id, qty: i.qty })),
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setFeedback({
+          kind: "error",
+          text: json.error ?? "Gagal memperbarui transaksi.",
+        });
+        return;
+      }
+
+      setEditTrx(null);
+      setFeedback({
+        kind: "success",
+        text: "Transaksi berhasil diperbarui dan dicatat ke audit log.",
+      });
+      await fetchLatestTransactions(false);
+    } catch {
+      setFeedback({ kind: "error", text: "Koneksi gagal saat menyimpan perubahan." });
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTrx || deleting) return;
+    setDeleting(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/transactions/${deleteTrx.id}`, {
+        method: "DELETE",
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setFeedback({
+          kind: "error",
+          text: json.error ?? "Gagal menghapus transaksi.",
+        });
+        return;
+      }
+
+      setDeleteTrx(null);
+      setFeedback({
+        kind: "success",
+        text: "Transaksi berhasil dihapus dan dicatat ke audit log.",
+      });
+      await fetchLatestTransactions(false);
+    } catch {
+      setFeedback({ kind: "error", text: "Koneksi gagal saat menghapus transaksi." });
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Header + Indikator Live + Tombol Aksi */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-xl font-semibold text-[#0F172A]">
+              Transaksi Live
+            </h1>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs font-medium",
+                realtimeState === "live"
+                  ? "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+                  : realtimeState === "connecting"
+                    ? "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]"
+                    : "border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]"
+              )}
+            >
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  realtimeState === "live"
+                    ? "bg-[#15803D]"
+                    : realtimeState === "connecting"
+                      ? "bg-[#B45309]"
+                      : "bg-[#BE123C]"
+                )}
+              />
+              {realtimeState === "live"
+                ? "Live"
+                : realtimeState === "connecting"
+                  ? "Menghubungkan"
+                  : "Terputus"}
+            </span>
+          </div>
+          <p className="mt-0.5 text-xs text-[#475569]">
+            Data otomatis terbarui saat Sales mengirim laporan.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-10"
+            onClick={() => void fetchLatestTransactions(true)}
+            disabled={isRefreshing}
+          >
+            <RefreshCw
+              className={cn("h-4 w-4", isRefreshing && "animate-spin")}
+              strokeWidth={1.75}
+            />
+            Segarkan
+          </Button>
+          <a
+            href={exportUrl}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-[#0F766E] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#115E59]"
+          >
+            <Download className="h-4 w-4" strokeWidth={1.75} />
+            Export Excel (.xlsx)
+          </a>
+        </div>
+      </div>
+
+      {feedback && (
+        <div
+          role={feedback.kind === "error" ? "alert" : "status"}
+          className={cn(
+            "flex items-start justify-between gap-2 rounded-md border p-3 text-sm",
+            feedback.kind === "error"
+              ? "border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]"
+              : "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+          )}
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>{feedback.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            aria-label="Tutup pesan"
+          >
+            <X className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+        </div>
+      )}
+
+      {/* KPI Real Hari Ini (tanpa angka dummy) */}
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-lg border border-[#E2E8F0] bg-white p-4">
+          <p className="text-xs font-medium text-[#475569]">
+            Laporan Penjualan Hari Ini
+          </p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-[#0F766E] tabular-nums">
+            {formatNumber(todayKpi.penjualanCount)}
+          </p>
+        </div>
+        <div className="rounded-lg border border-[#E2E8F0] bg-white p-4">
+          <p className="text-xs font-medium text-[#475569]">
+            Permintaan Barang Hari Ini
+          </p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-[#B45309] tabular-nums">
+            {formatNumber(todayKpi.permintaanCount)}
+          </p>
+        </div>
+        <div className="rounded-lg border border-[#E2E8F0] bg-white p-4">
+          <p className="text-xs font-medium text-[#475569]">
+            Total Unit QTY Hari Ini
+          </p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
+            {formatNumber(todayKpi.totalUnitQty)}
+          </p>
+        </div>
+        <div className="rounded-lg border border-[#E2E8F0] bg-white p-4">
+          <p className="text-xs font-medium text-[#475569]">
+            Sales Aktif Hari Ini
+          </p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
+            {formatNumber(todayKpi.activeSalesCount)}
+          </p>
+        </div>
+      </section>
+
+      {/* Filter Toolbar */}
+      <section className="rounded-lg border border-[#E2E8F0] bg-white p-3.5">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="relative lg:col-span-2">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+              strokeWidth={1.75}
+            />
+            <Input
+              value={searchText}
+              onChange={(e) => {
+                setSearchText(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Cari SKU, nama produk, sales, atau catatan..."
+              className="h-10 pl-9"
+            />
+          </div>
+
+          <select
+            value={typeFilter}
+            onChange={(e) => {
+              setTypeFilter(e.target.value as "all" | TransactionType);
+              setPage(1);
+            }}
+            aria-label="Filter jenis transaksi"
+            className="h-10 rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A]/20"
+          >
+            <option value="all">Semua Jenis</option>
+            <option value="penjualan">Penjualan</option>
+            <option value="permintaan_barang">Permintaan Barang</option>
+          </select>
+
+          <select
+            value={salesFilter}
+            onChange={(e) => {
+              setSalesFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter nama Sales"
+            className="h-10 rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A]/20"
+          >
+            <option value="">Semua Sales</option>
+            {salesNames.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <Input
+              type="date"
+              value={fromDate}
+              onChange={(e) => {
+                setFromDate(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Tanggal mulai"
+              className="h-10 px-2 text-xs tabular-nums"
+            />
+            <Input
+              type="date"
+              value={toDate}
+              onChange={(e) => {
+                setToDate(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Tanggal akhir"
+              className="h-10 px-2 text-xs tabular-nums"
+            />
+          </div>
+        </div>
+        {(typeFilter !== "all" || fromDate || toDate || salesFilter || searchText) && (
+          <div className="mt-2.5 flex items-center justify-between text-xs text-[#475569]">
+            <span className="tabular-nums">
+              Menampilkan {formatNumber(filteredTransactions.length)} dari{" "}
+              {formatNumber(transactions.length)} transaksi
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setTypeFilter("all");
+                setFromDate("");
+                setToDate("");
+                setSalesFilter("");
+                setSearchText("");
+                setPage(1);
+              }}
+              className="font-medium text-[#0F766E] hover:underline cursor-pointer"
+            >
+              Reset Filter
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Tabel Transaksi Desktop */}
+      <section className="overflow-hidden rounded-lg border border-[#E2E8F0] bg-white">
+        {filteredTransactions.length === 0 ? (
+          <div className="px-4 py-12 text-center">
+            <p className="text-sm font-medium text-[#0F172A]">
+              Tidak ada transaksi yang sesuai
+            </p>
+            <p className="mt-1 text-xs text-[#475569]">
+              Data baru dari Sales akan langsung muncul di sini secara otomatis.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-medium text-[#475569]">
+                    <th className="px-4 py-3 whitespace-nowrap">Tanggal</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Jenis</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Nama Sales</th>
+                    <th className="px-4 py-3 text-right whitespace-nowrap">SKU</th>
+                    <th className="px-4 py-3 text-right whitespace-nowrap">Total QTY</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Catatan</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Terakhir Diupdate</th>
+                    <th className="px-4 py-3 text-right whitespace-nowrap">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0]">
+                  {paginatedTransactions.map((trx) => {
+                    const items = trx.transaction_items ?? [];
+                    const totalQty = items.reduce((s, i) => s + i.qty, 0);
+                    const isSales = trx.type === "penjualan";
+                    const edited = wasEditedByAdmin(trx);
+
+                    return (
+                      <tr key={trx.id} className="hover:bg-[#F8FAFC]">
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <p className="text-sm font-medium text-[#0F172A] tabular-nums">
+                            {formatDateID(trx.trx_date)}
+                          </p>
+                          <p className="text-[11px] text-[#64748B] tabular-nums">
+                            {formatDateTimeWIB(trx.created_at)}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <Badge variant={isSales ? "sales" : "request"}>
+                            {isSales ? "Penjualan" : "Permintaan"}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3 font-medium text-[#0F172A]">
+                          {trx.sales_name_snapshot}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-sm text-[#0F172A] tabular-nums">
+                          {formatNumber(items.length)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-sm font-semibold text-[#0F172A] tabular-nums">
+                          {formatNumber(totalQty)}
+                        </td>
+                        <td className="max-w-[200px] truncate px-4 py-3 text-xs text-[#475569]">
+                          {trx.notes ?? "-"}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-xs tabular-nums">
+                          {edited ? (
+                            <span className="font-medium text-[#0F172A]">
+                              {formatDateTimeWIB(trx.updated_at)}
+                            </span>
+                          ) : (
+                            <span className="text-[#94A3B8]">-</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setDetailTrx(trx)}
+                              aria-label="Lihat detail"
+                            >
+                              <Eye className="h-4 w-4" strokeWidth={1.75} />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => openEditModal(trx)}
+                              aria-label="Edit transaksi"
+                            >
+                              <Pencil className="h-4 w-4" strokeWidth={1.75} />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-[#BE123C] hover:bg-[#FFF1F2] hover:text-[#BE123C]"
+                              onClick={() => setDeleteTrx(trx)}
+                              aria-label="Hapus transaksi"
+                            >
+                              <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* List Mobile */}
+            <ul className="divide-y divide-[#E2E8F0] md:hidden">
+              {paginatedTransactions.map((trx) => {
+                const items = trx.transaction_items ?? [];
+                const totalQty = items.reduce((s, i) => s + i.qty, 0);
+                const isSales = trx.type === "penjualan";
+                return (
+                  <li key={trx.id} className="space-y-2.5 px-3.5 py-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-1">
+                        <Badge variant={isSales ? "sales" : "request"}>
+                          {isSales ? "Penjualan" : "Permintaan Barang"}
+                        </Badge>
+                        <p className="text-sm font-semibold text-[#0F172A]">
+                          {trx.sales_name_snapshot}
+                        </p>
+                        <p className="text-xs text-[#475569] tabular-nums">
+                          {formatDateID(trx.trx_date)} · {formatNumber(items.length)} SKU ·{" "}
+                          {formatNumber(totalQty)} QTY
+                        </p>
+                        {wasEditedByAdmin(trx) && (
+                          <p className="text-[11px] text-[#64748B] tabular-nums">
+                            Diupdate: {formatDateTimeWIB(trx.updated_at)}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-9 w-9 px-0"
+                          onClick={() => setDetailTrx(trx)}
+                          aria-label="Lihat detail"
+                        >
+                          <Eye className="h-4 w-4" strokeWidth={1.75} />
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-9 w-9 px-0"
+                          onClick={() => openEditModal(trx)}
+                          aria-label="Edit transaksi"
+                        >
+                          <Pencil className="h-4 w-4" strokeWidth={1.75} />
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-9 w-9 border-[#FECDD3] px-0 text-[#BE123C]"
+                          onClick={() => setDeleteTrx(trx)}
+                          aria-label="Hapus transaksi"
+                        >
+                          <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                        </Button>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <TablePagination
+              totalItems={filteredTransactions.length}
+              page={safePage}
+              pageSize={pageSize}
+              onPageChange={setPage}
+              onPageSizeChange={setPageSize}
+              itemLabel="transaksi"
+            />
+          </>
+        )}
+      </section>
+
+      {/* Dialog Detail Transaksi */}
+      <Dialog open={Boolean(detailTrx)} onOpenChange={(o) => !o && setDetailTrx(null)}>
+        <DialogContent>
+          {detailTrx && (
+            <>
+              <DialogHeader>
+                <div className="flex items-center gap-2">
+                  <Badge variant={detailTrx.type === "penjualan" ? "sales" : "request"}>
+                    {detailTrx.type === "penjualan"
+                      ? "Penjualan"
+                      : "Permintaan Barang"}
+                  </Badge>
+                </div>
+                <DialogTitle>{detailTrx.sales_name_snapshot}</DialogTitle>
+                <DialogDescription className="tabular-nums">
+                  {formatDateID(detailTrx.trx_date)} · Diinput{" "}
+                  {formatDateTimeWIB(detailTrx.created_at)}
+                  {wasEditedByAdmin(detailTrx) && (
+                    <> · Diupdate {formatDateTimeWIB(detailTrx.updated_at)}</>
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-4">
+                <div className="overflow-x-auto rounded-md border border-[#E2E8F0]">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#475569]">
+                        <th className="px-3 py-2 font-medium">SKU Lama</th>
+                        <th className="px-3 py-2 font-medium">SKU Baru</th>
+                        <th className="px-3 py-2 font-medium">Nama Produk</th>
+                        <th className="px-3 py-2 text-right font-medium">QTY</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2E8F0]">
+                      {(detailTrx.transaction_items ?? []).map((item) => (
+                        <tr key={item.id}>
+                          <td className="px-3 py-2 font-mono text-[#475569] tabular-nums">
+                            {item.sku_lama_snapshot ?? "-"}
+                          </td>
+                          <td className="px-3 py-2 font-mono font-medium text-[#0F172A] tabular-nums">
+                            {item.sku_baru_snapshot}
+                          </td>
+                          <td className="px-3 py-2 text-[#0F172A]">
+                            {item.nama_produk_snapshot}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono font-semibold text-[#0F172A] tabular-nums">
+                            {formatNumber(item.qty)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {detailTrx.notes && (
+                  <p className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs text-[#475569]">
+                    <span className="font-medium text-[#0F172A]">Catatan:</span>{" "}
+                    {detailTrx.notes}
+                  </p>
+                )}
+
+                {detailTrx.attachment_key && (
+                  <a
+                    href={`/api/uploads/view?key=${encodeURIComponent(detailTrx.attachment_key)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-[#0F766E] hover:underline"
+                  >
+                    <ExternalLink className="h-4 w-4" strokeWidth={1.75} />
+                    Buka Foto Bukti
+                  </a>
+                )}
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog Edit Transaksi */}
+      <Dialog open={Boolean(editTrx)} onOpenChange={(o) => !o && setEditTrx(null)}>
+        <DialogContent>
+          {editTrx && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Edit Transaksi — {editTrx.sales_name_snapshot}</DialogTitle>
+                <DialogDescription>
+                  Setiap perubahan akan tercatat otomatis di audit log.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[#475569]">Jenis</label>
+                    <select
+                      value={editType}
+                      onChange={(e) => setEditType(e.target.value as TransactionType)}
+                      className="flex h-10 w-full rounded-md border border-[#CBD5E1] bg-white px-3 text-sm"
+                    >
+                      <option value="penjualan">Penjualan</option>
+                      <option value="permintaan_barang">Permintaan Barang</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[#475569]">Tanggal</label>
+                    <Input
+                      type="date"
+                      value={editDate}
+                      onChange={(e) => setEditDate(e.target.value)}
+                      className="h-10 tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[#475569]">Catatan</label>
+                  <Textarea
+                    value={editNotes}
+                    onChange={(e) => setEditNotes(e.target.value)}
+                    className="min-h-[64px]"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-[#475569]">
+                    Item Produk ({editItems.length})
+                  </p>
+                  <div className="max-h-60 divide-y divide-[#E2E8F0] overflow-y-auto rounded-md border border-[#E2E8F0]">
+                    {editItems.map((item) => (
+                      <div
+                        key={item.product_id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="font-mono font-medium text-[#0F172A] tabular-nums">
+                            {item.sku_baru}
+                          </span>
+                          <p className="truncate text-[#475569]">{item.nama_produk}</p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={1}
+                            value={item.qty}
+                            onChange={(e) => {
+                              const next = Math.max(1, parseInt(e.target.value, 10) || 1);
+                              setEditItems((prev) =>
+                                prev.map((x) =>
+                                  x.product_id === item.product_id ? { ...x, qty: next } : x
+                                )
+                              );
+                            }}
+                            className="h-9 w-16 rounded border border-[#CBD5E1] px-2 text-right font-mono text-sm tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditItems((prev) =>
+                                prev.filter((x) => x.product_id !== item.product_id)
+                              )
+                            }
+                            className="inline-flex h-9 w-9 items-center justify-center rounded text-[#BE123C] hover:bg-[#FFF1F2]"
+                            aria-label={`Hapus ${item.nama_produk}`}
+                          >
+                            <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex gap-2">
+                    <select
+                      value={addProductId}
+                      onChange={(e) => setAddProductId(e.target.value)}
+                      className="h-10 min-w-0 flex-1 rounded-md border border-[#CBD5E1] bg-white px-2.5 text-xs"
+                    >
+                      <option value="">Tambah produk lain...</option>
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          [{p.sku_baru}] {p.nama_produk}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-10 shrink-0"
+                      onClick={handleAddEditItem}
+                      disabled={!addProductId}
+                    >
+                      <Plus className="h-4 w-4" strokeWidth={1.75} />
+                      Tambah
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 border-t border-[#E2E8F0] pt-3">
+                  <Button variant="outline" onClick={() => setEditTrx(null)}>
+                    Batal
+                  </Button>
+                  <Button
+                    variant="sales"
+                    onClick={handleSaveEdit}
+                    disabled={savingEdit || editItems.length === 0}
+                  >
+                    {savingEdit && (
+                      <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+                    )}
+                    Simpan Perubahan
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog Konfirmasi Hapus */}
+      <Dialog open={Boolean(deleteTrx)} onOpenChange={(o) => !o && setDeleteTrx(null)}>
+        <DialogContent className="max-w-md">
+          {deleteTrx && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Hapus Transaksi?</DialogTitle>
+                <DialogDescription>
+                  Transaksi milik <strong>{deleteTrx.sales_name_snapshot}</strong> tanggal{" "}
+                  <span className="tabular-nums">{formatDateID(deleteTrx.trx_date)}</span>{" "}
+                  akan dihapus permanen dan dicatat ke audit log.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button variant="outline" onClick={() => setDeleteTrx(null)}>
+                  Batal
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={handleConfirmDelete}
+                  disabled={deleting}
+                >
+                  {deleting && (
+                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+                  )}
+                  Hapus Permanen
+                </Button>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

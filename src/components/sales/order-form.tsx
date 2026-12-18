@@ -1,0 +1,1022 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  Camera,
+  Check,
+  CheckCircle2,
+  Copy,
+  Loader2,
+  MessageCircle,
+  Minus,
+  Package,
+  Plus,
+  Search,
+  Send,
+  X,
+} from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+import { compressImageForUpload, formatFileSize } from "@/lib/image-compress";
+import { addDaysWIB, formatTimeWIB, getTodayWIB } from "@/lib/date";
+import { cn, formatNumber, formatRupiah, normalizeSearch } from "@/lib/utils";
+import {
+  buildWhatsAppReportMessage,
+  buildWhatsAppShareUrl,
+} from "@/lib/whatsapp";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  ImagePreviewDialog,
+  type ImagePreviewTarget,
+} from "@/components/ui/image-preview-dialog";
+import type { Product, Profile, TransactionType } from "@/types/database";
+
+interface OrderFormProps {
+  profile: Profile;
+  initialProducts: Product[];
+  salesOptions?: Pick<Profile, "id" | "full_name">[];
+  storageEnabled: boolean;
+}
+
+interface LastSubmittedReport {
+  type: TransactionType;
+  salesName: string;
+  trxDate: string;
+  totalSku: number;
+  totalQty: number;
+  waMessage: string;
+  waUrl: string;
+}
+
+function getProductImageSrc(product: Product): string | null {
+  if (product.image_url) return product.image_url;
+  if (product.image_key) {
+    return `/api/uploads/view?key=${encodeURIComponent(product.image_key)}`;
+  }
+  return null;
+}
+
+export function OrderForm({
+  profile,
+  initialProducts,
+  salesOptions = [],
+  storageEnabled,
+}: OrderFormProps) {
+  const isAdmin = profile.role === "admin";
+  const todayWib = useMemo(() => getTodayWIB(), []);
+  const minSalesDate = useMemo(() => addDaysWIB(todayWib, -7), [todayWib]);
+  const maxSalesDate = useMemo(() => addDaysWIB(todayWib, 1), [todayWib]);
+  const [products, setProducts] = useState<Product[]>(initialProducts);
+  const [mode, setMode] = useState<TransactionType>("penjualan");
+  const [trxDate, setTrxDate] = useState<string>(todayWib);
+  const [selectedSalesId, setSelectedSalesId] = useState<string>(profile.id);
+  const [search, setSearch] = useState<string>("");
+  const [activeCategory, setActiveCategory] = useState<string>("SEMUA");
+  const [showOnlySelected, setShowOnlySelected] = useState(false);
+  const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
+  const [notes, setNotes] = useState<string>("");
+
+  // State foto bukti opsional
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [attachmentKey, setAttachmentKey] = useState<string | null>(null);
+  const [attachmentPreview, setAttachmentPreview] = useState<string | null>(null);
+  const [attachmentMeta, setAttachmentMeta] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [previewTarget, setPreviewTarget] = useState<ImagePreviewTarget | null>(null);
+
+  // State submit dengan guard anti double-submit + idempotency key per draft
+  const submittingRef = useRef(false);
+  const idempotencyKeyRef = useRef<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [lastSubmitted, setLastSubmitted] = useState<LastSubmittedReport | null>(null);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [copiedWa, setCopiedWa] = useState(false);
+
+  // Sinkronisasi produk aktif secara ringan jika Admin mengubah katalog
+  useEffect(() => {
+    const supabase = createClient();
+    const channel = supabase
+      .channel("sales-products-sync")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "products" },
+        async () => {
+          const { data } = await supabase
+            .from("products")
+            .select("*")
+            .eq("is_active", true)
+            .order("nama_produk", { ascending: true });
+          if (data) {
+            setProducts(data);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  // Bersihkan object URL preview saat unmount atau diganti
+  useEffect(() => {
+    return () => {
+      if (attachmentPreview) {
+        URL.revokeObjectURL(attachmentPreview);
+      }
+    };
+  }, [attachmentPreview]);
+
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of products) {
+      if (p.kategori) set.add(p.kategori);
+    }
+    return ["SEMUA", ...Array.from(set).sort((a, b) => a.localeCompare(b))];
+  }, [products]);
+
+  const filteredProducts = useMemo(() => {
+    const needle = normalizeSearch(search);
+    return products.filter((p) => {
+      if (activeCategory !== "SEMUA" && p.kategori !== activeCategory) {
+        return false;
+      }
+      if (showOnlySelected && (qtyMap[p.id] ?? 0) <= 0) {
+        return false;
+      }
+      if (!needle) return true;
+
+      const haystack = normalizeSearch(
+        `${p.sku_lama ?? ""} ${p.sku_baru} ${p.nama_produk} ${p.area_cover ?? ""} ${p.nama_tl ?? ""}`
+      );
+      return haystack.includes(needle);
+    });
+  }, [products, activeCategory, search, showOnlySelected, qtyMap]);
+
+  const { selectedSkuCount, totalQty, selectedItems } = useMemo(() => {
+    const items: { product_id: string; qty: number }[] = [];
+    let total = 0;
+    for (const [productId, qty] of Object.entries(qtyMap)) {
+      if (qty > 0) {
+        items.push({ product_id: productId, qty });
+        total += qty;
+      }
+    }
+    return {
+      selectedSkuCount: items.length,
+      totalQty: total,
+      selectedItems: items,
+    };
+  }, [qtyMap]);
+
+  function setProductQty(productId: string, nextValue: number) {
+    const safe = Number.isFinite(nextValue)
+      ? Math.max(0, Math.min(999999, Math.floor(nextValue)))
+      : 0;
+    setQtyMap((prev) => {
+      if (safe === 0) {
+        if (!(productId in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[productId];
+        return copy;
+      }
+      return { ...prev, [productId]: safe };
+    });
+  }
+
+  async function handlePhotoSelected(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    setErrorMsg(null);
+    setUploadingPhoto(true);
+
+    try {
+      const compressed = await compressImageForUpload(file);
+
+      const presignRes = await fetch("/api/uploads/presign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          purpose: "attachment",
+          contentType: compressed.contentType,
+          fileSize: compressed.size,
+        }),
+      });
+
+      const presignJson = (await presignRes.json()) as {
+        error?: string;
+        uploadUrl?: string;
+        objectKey?: string;
+      };
+
+      if (!presignRes.ok || !presignJson.uploadUrl || !presignJson.objectKey) {
+        throw new Error(presignJson.error ?? "Gagal menyiapkan unggah foto.");
+      }
+
+      const uploadRes = await fetch(presignJson.uploadUrl, {
+        method: "PUT",
+        headers: {
+          "Content-Type": compressed.contentType,
+        },
+        body: compressed.blob,
+      });
+
+      if (!uploadRes.ok) {
+        throw new Error(
+          "Gagal mengunggah foto ke penyimpanan. Pastikan koneksi stabil dan bucket 'media' sudah aktif."
+        );
+      }
+
+      if (attachmentPreview) {
+        URL.revokeObjectURL(attachmentPreview);
+      }
+      setAttachmentPreview(URL.createObjectURL(compressed.blob));
+      setAttachmentKey(presignJson.objectKey);
+      setAttachmentMeta(
+        `${formatFileSize(compressed.size)} (${compressed.width}×${compressed.height}px) dari ${formatFileSize(compressed.originalSize)}`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal memproses foto bukti."
+      );
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
+  function clearAttachment() {
+    if (attachmentPreview) {
+      URL.revokeObjectURL(attachmentPreview);
+    }
+    setAttachmentPreview(null);
+    setAttachmentKey(null);
+    setAttachmentMeta(null);
+  }
+
+  async function handleSubmit() {
+    if (submittingRef.current || uploadingPhoto) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (selectedItems.length === 0) {
+      setErrorMsg("Pilih minimal 1 produk dengan QTY lebih dari 0.");
+      return;
+    }
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trxDate)) {
+      setErrorMsg("Tanggal transaksi tidak valid.");
+      return;
+    }
+
+    submittingRef.current = true;
+    setIsSubmitting(true);
+
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = crypto.randomUUID();
+    }
+
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.rpc("submit_transaction", {
+        p_type: mode,
+        p_trx_date: trxDate,
+        p_notes: notes.trim() || null,
+        p_attachment_key: attachmentKey,
+        p_items: selectedItems,
+        p_sales_user_id: isAdmin ? selectedSalesId : null,
+        p_idempotency_key: idempotencyKeyRef.current,
+      });
+
+      if (error) {
+        setErrorMsg(error.message || "Gagal menyimpan laporan. Coba lagi.");
+        return;
+      }
+
+      // Reset idempotency key hanya setelah transaksi berhasil tersimpan
+      idempotencyKeyRef.current = null;
+
+      // Siapkan ringkasan untuk dikirim ke WhatsApp sebelum form di-reset
+      const productById = new Map(products.map((p) => [p.id, p]));
+      const submittedSalesName = isAdmin
+        ? (salesOptions.find((s) => s.id === selectedSalesId)?.full_name ??
+          profile.full_name)
+        : profile.full_name;
+      const waItems = selectedItems.map((si) => {
+        const prod = productById.get(si.product_id);
+        return {
+          sku_baru: prod?.sku_baru ?? si.product_id.slice(0, 8),
+          sku_lama: prod?.sku_lama ?? null,
+          nama_produk: prod?.nama_produk ?? "Produk",
+          qty: si.qty,
+          harga: Number(prod?.harga ?? 0),
+        };
+      });
+      const waMessage = buildWhatsAppReportMessage({
+        type: mode,
+        salesName: submittedSalesName,
+        trxDate,
+        submittedTimeLabel: formatTimeWIB(new Date().toISOString()),
+        items: waItems,
+        notes: notes.trim() || null,
+        hasAttachment: Boolean(attachmentKey),
+      });
+      setLastSubmitted({
+        type: mode,
+        salesName: submittedSalesName,
+        trxDate,
+        totalSku: selectedSkuCount,
+        totalQty,
+        waMessage,
+        waUrl: buildWhatsAppShareUrl(waMessage),
+      });
+      setCopiedWa(false);
+      setShareDialogOpen(true);
+
+      const modeLabel = mode === "penjualan" ? "Penjualan" : "Permintaan Barang";
+      setSuccessMsg(
+        `Laporan ${modeLabel} terkirim (${formatNumber(selectedSkuCount)} SKU, total ${formatNumber(totalQty)} QTY).`
+      );
+      setQtyMap({});
+      setNotes("");
+      setShowOnlySelected(false);
+      clearAttachment();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch {
+      setErrorMsg(
+        "Koneksi terputus saat mengirim laporan. Input Anda masih tersimpan, silakan coba kirim ulang."
+      );
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleCopyWaMessage() {
+    if (!lastSubmitted) return;
+    try {
+      await navigator.clipboard.writeText(lastSubmitted.waMessage);
+      setCopiedWa(true);
+      setTimeout(() => setCopiedWa(false), 2000);
+    } catch {
+      setErrorMsg("Browser tidak mengizinkan salin otomatis. Silakan salin teks secara manual.");
+    }
+  }
+
+  const isSalesMode = mode === "penjualan";
+
+  return (
+    <div className="space-y-4">
+      {/* Tab Tegas Penjualan vs Permintaan Barang */}
+      <div
+        role="tablist"
+        aria-label="Jenis formulir"
+        className="grid grid-cols-2 gap-2 rounded-lg border border-[#E2E8F0] bg-white p-1.5"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={isSalesMode}
+          onClick={() => {
+            setMode("penjualan");
+            setSuccessMsg(null);
+          }}
+          className={cn(
+            "pressable flex h-12 items-center justify-center rounded-md border text-sm font-semibold cursor-pointer",
+            isSalesMode
+              ? "border-[#0F766E] bg-[#0F766E] text-white"
+              : "border-transparent bg-white text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
+          )}
+        >
+          Penjualan
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={!isSalesMode}
+          onClick={() => {
+            setMode("permintaan_barang");
+            setSuccessMsg(null);
+          }}
+          className={cn(
+            "pressable flex h-12 items-center justify-center rounded-md border text-sm font-semibold cursor-pointer",
+            !isSalesMode
+              ? "border-[#B45309] bg-[#B45309] text-white"
+              : "border-transparent bg-white text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
+          )}
+        >
+          Permintaan Barang
+        </button>
+      </div>
+
+      {/* Status Alert */}
+      {successMsg && (
+        <div
+          role="status"
+          className="flex flex-col gap-2.5 rounded-md border border-[#BBF7D0] bg-[#F0FDF4] p-3 text-sm text-[#15803D] sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>{successMsg}</span>
+          </div>
+          <div className="flex items-center gap-2 self-end sm:self-auto">
+            {lastSubmitted && (
+              <a
+                href={lastSubmitted.waUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="pressable inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-[#15803D] px-3 text-xs font-medium text-white hover:bg-[#166534]"
+              >
+                <MessageCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Kirim ke WA
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setSuccessMsg(null)}
+              className="text-[#15803D] hover:opacity-75 cursor-pointer"
+              aria-label="Tutup pesan sukses"
+            >
+              <X className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-2 rounded-md border border-[#FECDD3] bg-[#FFF1F2] p-3 text-sm text-[#BE123C]"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>{errorMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="text-[#BE123C] hover:opacity-75"
+            aria-label="Tutup pesan error"
+          >
+            <X className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+        </div>
+      )}
+
+      {/* Header Identitas & Tanggal */}
+      <section
+        className={cn(
+          "rounded-lg border p-3.5 sm:p-4",
+          isSalesMode
+            ? "border-[#99F6E4] bg-[#F0FDFA]"
+            : "border-[#FDE68A] bg-[#FFFBEB]"
+        )}
+      >
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <p
+            className={cn(
+              "text-xs font-semibold uppercase tracking-wide",
+              isSalesMode ? "text-[#0F766E]" : "text-[#B45309]"
+            )}
+          >
+            {isSalesMode ? "Form Input Penjualan" : "Form Permintaan Barang"}
+          </p>
+          <span className="text-xs text-[#475569]">Zona waktu WIB</span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label
+              htmlFor="sales-name"
+              className="block text-xs font-medium text-[#475569]"
+            >
+              Nama Sales
+            </label>
+            {isAdmin && salesOptions.length > 0 ? (
+              <select
+                id="sales-name"
+                value={selectedSalesId}
+                onChange={(e) => setSelectedSalesId(e.target.value)}
+                className="flex h-11 w-full rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A]/20"
+              >
+                {salesOptions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.full_name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Input
+                id="sales-name"
+                value={profile.full_name}
+                readOnly
+                disabled
+                className="bg-white/80 font-medium text-[#0F172A] disabled:opacity-100"
+              />
+            )}
+          </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor="trx-date"
+              className="block text-xs font-medium text-[#475569]"
+            >
+              Tanggal
+            </label>
+            <Input
+              id="trx-date"
+              type="date"
+              value={trxDate}
+              min={isAdmin ? undefined : minSalesDate}
+              max={isAdmin ? undefined : maxSalesDate}
+              onChange={(e) => setTrxDate(e.target.value)}
+              className="bg-white tabular-nums"
+            />
+            {!isAdmin && (
+              <p className="text-[11px] text-[#475569] tabular-nums">
+                Rentang diizinkan: {minSalesDate} s.d. {maxSalesDate}
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Search Sticky + Filter Kategori */}
+      <div className="sticky top-14 z-20 -mx-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 sm:mx-0 sm:rounded-lg sm:border sm:bg-white sm:px-3.5">
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+            strokeWidth={1.75}
+          />
+          <Input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari kode atau nama barang (cth: 410881, 315517, torabika)"
+            aria-label="Cari kode atau nama barang"
+            className="pl-9 pr-9"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+              aria-label="Hapus pencarian"
+            >
+              <X className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          )}
+        </div>
+
+        <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {selectedSkuCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowOnlySelected((prev) => !prev)}
+              className={cn(
+                "h-8 shrink-0 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer tabular-nums",
+                showOnlySelected
+                  ? isSalesMode
+                    ? "border-[#0F766E] bg-[#0F766E] text-white"
+                    : "border-[#B45309] bg-[#B45309] text-white"
+                  : "border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F1F5F9]"
+              )}
+            >
+              Dipilih ({selectedSkuCount})
+            </button>
+          )}
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setActiveCategory(cat)}
+              className={cn(
+                "h-8 shrink-0 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer",
+                activeCategory === cat
+                  ? "border-[#0F172A] bg-[#0F172A] text-white"
+                  : "border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+              )}
+            >
+              {cat === "SEMUA" ? "Semua" : cat}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Daftar Produk Padat (Compact Mobile Row) */}
+      <section className="overflow-hidden rounded-lg border border-[#E2E8F0] bg-white">
+        <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-xs font-medium text-[#475569]">
+          <span>
+            Daftar Barang ({formatNumber(filteredProducts.length)})
+          </span>
+          <span className="hidden sm:inline">QTY</span>
+        </div>
+
+        {filteredProducts.length === 0 ? (
+          <div className="px-4 py-10 text-center">
+            <p className="text-sm font-medium text-[#0F172A]">
+              Barang tidak ditemukan
+            </p>
+            <p className="mt-1 text-xs text-[#475569]">
+              Coba kata kunci lain atau ubah filter kategori.
+            </p>
+            {(search || activeCategory !== "SEMUA" || showOnlySelected) && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-3"
+                onClick={() => {
+                  setSearch("");
+                  setActiveCategory("SEMUA");
+                  setShowOnlySelected(false);
+                }}
+              >
+                Reset Filter
+              </Button>
+            )}
+          </div>
+        ) : (
+          <ul className="divide-y divide-[#E2E8F0]">
+            {filteredProducts.map((product) => {
+              const qty = qtyMap[product.id] ?? 0;
+              const imgSrc = getProductImageSrc(product);
+
+              return (
+                <li
+                  key={product.id}
+                  className={cn(
+                    "flex flex-col gap-2.5 px-3 py-3 transition-colors sm:flex-row sm:items-center sm:justify-between sm:px-3.5",
+                    qty > 0 && (isSalesMode ? "bg-[#F0FDFA]/70" : "bg-[#FFFBEB]/70")
+                  )}
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    {imgSrc ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewTarget({
+                            src: imgSrc,
+                            title: product.nama_produk,
+                            subtitle: product.sku_lama
+                              ? `SKU: ${product.sku_baru} · LAMA: ${product.sku_lama}`
+                              : `SKU: ${product.sku_baru}`,
+                            openInNewTabUrl: imgSrc,
+                          })
+                        }
+                        aria-label={`Lihat foto ${product.nama_produk}`}
+                        className="shrink-0 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] transition-colors hover:border-[#0F766E] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] cursor-zoom-in"
+                      >
+                        <img
+                          src={imgSrc}
+                          alt={product.nama_produk}
+                          loading="lazy"
+                          className="h-11 w-11 rounded-md object-cover"
+                        />
+                      </button>
+                    ) : (
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-[#E2E8F0] bg-[#F8FAFC] text-[#94A3B8]">
+                        <Package className="h-5 w-5" strokeWidth={1.5} />
+                      </div>
+                    )}
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[#0F172A] tabular-nums">
+                          {product.sku_baru}
+                        </span>
+                        {product.sku_lama && (
+                          <span className="inline-flex rounded border border-[#E2E8F0] bg-white px-1.5 py-0.5 font-mono text-[11px] text-[#475569] tabular-nums">
+                            LAMA: {product.sku_lama}
+                          </span>
+                        )}
+                        {product.satuan_default && (
+                          <span className="text-[11px] text-[#64748B]">
+                            {product.satuan_default}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-sm font-medium leading-snug text-[#0F172A]">
+                        {product.nama_produk}
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums">
+                        {Number(product.harga ?? 0) > 0 && (
+                          <span className="font-medium text-[#0F766E]">
+                            {formatRupiah(Number(product.harga ?? 0))}
+                          </span>
+                        )}
+                        <span
+                          className={cn(
+                            Number(product.stok ?? 0) === 0
+                              ? "text-[#BE123C]"
+                              : Number(product.stok ?? 0) <= 10
+                                ? "text-[#B45309]"
+                                : "text-[#475569]"
+                          )}
+                        >
+                          Stok: {formatNumber(Number(product.stok ?? 0))}
+                        </span>
+                        {product.area_cover && (
+                          <span className="font-sans text-[#475569]">
+                            · {product.area_cover}
+                          </span>
+                        )}
+                        {product.nama_tl && (
+                          <span className="font-sans text-[#64748B]">
+                            · TL: {product.nama_tl}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Stepper QTY minimal 44x44px */}
+                  <div className="flex shrink-0 items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setProductQty(product.id, qty - 1)}
+                      disabled={qty === 0}
+                      aria-label={`Kurangi QTY ${product.nama_produk}`}
+                      className="pressable inline-flex h-11 w-11 items-center justify-center rounded-md border border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F1F5F9] disabled:opacity-40 cursor-pointer"
+                    >
+                      <Minus className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={999999}
+                      value={qty === 0 ? "" : qty}
+                      placeholder="0"
+                      aria-label={`QTY ${product.nama_produk}`}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === "") {
+                          setProductQty(product.id, 0);
+                        } else {
+                          setProductQty(product.id, parseInt(raw, 10));
+                        }
+                      }}
+                      className={cn(
+                        "h-11 w-16 rounded-md border bg-white text-center font-mono text-base font-semibold text-[#0F172A] tabular-nums focus-visible:outline-none focus-visible:ring-2",
+                        qty > 0
+                          ? isSalesMode
+                            ? "border-[#0F766E] focus-visible:ring-[#0F766E]/25"
+                            : "border-[#B45309] focus-visible:ring-[#B45309]/25"
+                          : "border-[#CBD5E1] focus-visible:ring-[#0F172A]/20"
+                      )}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setProductQty(product.id, qty + 1)}
+                      aria-label={`Tambah QTY ${product.nama_produk}`}
+                      className={cn(
+                        "pressable inline-flex h-11 w-11 items-center justify-center rounded-md border text-white cursor-pointer",
+                        isSalesMode
+                          ? "border-[#0F766E] bg-[#0F766E] hover:bg-[#115E59]"
+                          : "border-[#B45309] bg-[#B45309] hover:bg-[#92400E]"
+                      )}
+                    >
+                      <Plus className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      {/* Catatan & Foto Bukti Opsional */}
+      <section className="space-y-3 rounded-lg border border-[#E2E8F0] bg-white p-3.5 sm:p-4">
+        <div className="space-y-1.5">
+          <label
+            htmlFor="trx-notes"
+            className="block text-xs font-medium text-[#475569]"
+          >
+            Catatan (opsional)
+          </label>
+          <Textarea
+            id="trx-notes"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            maxLength={500}
+            placeholder="Contoh: pengiriman pagi, toko tutup sementara, dll."
+            className="min-h-[72px]"
+          />
+        </div>
+
+        <div className="space-y-2 border-t border-[#E2E8F0] pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-medium text-[#0F172A]">
+                Foto Bukti (opsional)
+              </p>
+              <p className="text-[11px] text-[#64748B]">
+                Otomatis dikompres WebP (target &lt; 100 KB, maks. 1 MB)
+              </p>
+            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={handlePhotoSelected}
+              className="hidden"
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-10"
+              disabled={!storageEnabled || uploadingPhoto}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {uploadingPhoto ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+                  Mengunggah...
+                </>
+              ) : (
+                <>
+                  <Camera className="h-4 w-4" strokeWidth={1.75} />
+                  {attachmentKey ? "Ganti Foto" : "Lampirkan Foto"}
+                </>
+              )}
+            </Button>
+          </div>
+
+          {!storageEnabled && (
+            <p className="text-[11px] text-[#B45309]">
+              Upload foto belum aktif karena konfigurasi server Supabase Storage belum lengkap.
+            </p>
+          )}
+
+          {attachmentPreview && (
+            <div className="flex items-center gap-3 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setPreviewTarget({
+                    src: attachmentPreview,
+                    title: "Foto Bukti Transaksi",
+                    subtitle: attachmentKey ?? undefined,
+                  })
+                }
+                aria-label="Perbesar foto bukti"
+                className="shrink-0 rounded border border-[#E2E8F0] transition-colors hover:border-[#0F766E] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] cursor-zoom-in"
+              >
+                <img
+                  src={attachmentPreview}
+                  alt="Pratinjau foto bukti"
+                  className="h-14 w-14 rounded object-cover"
+                />
+              </button>
+              <div className="min-w-0 flex-1 text-xs">
+                <p className="font-medium text-[#15803D]">Foto berhasil diunggah</p>
+                {attachmentMeta && (
+                  <p className="font-mono text-[11px] text-[#0F766E] tabular-nums">
+                    {attachmentMeta}
+                  </p>
+                )}
+                <p className="truncate font-mono text-[11px] text-[#475569]">
+                  {attachmentKey}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={clearAttachment}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-md text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A]"
+                aria-label="Hapus lampiran foto"
+              >
+                <X className="h-4 w-4" strokeWidth={1.75} />
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Sticky Bottom Summary Bar */}
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E2E8F0] bg-white">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-3 py-2.5 sm:px-4">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-[#475569]">
+              {isSalesMode ? "Mode Penjualan" : "Mode Permintaan"}
+            </p>
+            <p className="truncate text-sm font-semibold text-[#0F172A] tabular-nums">
+              {formatNumber(selectedSkuCount)} SKU dipilih · Total{" "}
+              {formatNumber(totalQty)} QTY
+            </p>
+          </div>
+          <Button
+            variant={isSalesMode ? "sales" : "request"}
+            size="default"
+            onClick={handleSubmit}
+            disabled={isSubmitting || uploadingPhoto || selectedSkuCount === 0}
+            className="shrink-0"
+          >
+            {isSubmitting ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+                Mengirim...
+              </>
+            ) : (
+              <>
+                <Send className="h-4 w-4" strokeWidth={1.75} />
+                Simpan Laporan
+              </>
+            )}
+          </Button>
+        </div>
+      </div>
+
+      <ImagePreviewDialog
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+      />
+
+      {/* Modal Sukses & Kirim WhatsApp */}
+      <Dialog open={shareDialogOpen} onOpenChange={setShareDialogOpen}>
+        <DialogContent className="max-w-md">
+          {lastSubmitted && (
+            <>
+              <DialogHeader>
+                <div className="mb-1 inline-flex w-fit items-center gap-1.5 rounded border border-[#BBF7D0] bg-[#F0FDF4] px-2 py-0.5 text-xs font-medium text-[#15803D]">
+                  <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Tersimpan di Server
+                </div>
+                <DialogTitle>Laporan Berhasil Dikirim</DialogTitle>
+                <DialogDescription className="tabular-nums">
+                  {lastSubmitted.type === "penjualan"
+                    ? "Penjualan"
+                    : "Permintaan Barang"}{" "}
+                  · {formatNumber(lastSubmitted.totalSku)} SKU · Total{" "}
+                  {formatNumber(lastSubmitted.totalQty)} QTY
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-[#475569]">
+                    Pratinjau Pesan WhatsApp
+                  </p>
+                  <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 font-sans text-xs leading-relaxed text-[#0F172A]">
+                    {lastSubmitted.waMessage}
+                  </pre>
+                </div>
+
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <a
+                    href={lastSubmitted.waUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="pressable inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-md bg-[#15803D] px-4 text-sm font-medium text-white hover:bg-[#166534]"
+                  >
+                    <MessageCircle className="h-4 w-4" strokeWidth={1.75} />
+                    Kirim ke WhatsApp
+                  </a>
+                  <Button
+                    variant="outline"
+                    onClick={() => void handleCopyWaMessage()}
+                    className="shrink-0"
+                  >
+                    {copiedWa ? (
+                      <>
+                        <Check className="h-4 w-4 text-[#15803D]" strokeWidth={2} />
+                        Tersalin
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" strokeWidth={1.75} />
+                        Salin Teks
+                      </>
+                    )}
+                  </Button>
+                </div>
+
+                <div className="flex justify-end border-t border-[#E2E8F0] pt-3">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setShareDialogOpen(false)}
+                  >
+                    Selesai &amp; Input Baru
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
