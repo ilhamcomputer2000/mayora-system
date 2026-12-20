@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { ClipboardList, History, LayoutDashboard } from "lucide-react";
 import { IdleLogoutGuard } from "@/components/layout/idle-logout-guard";
 import { NotificationBell } from "@/components/layout/notification-bell";
+import { SignalIndicator } from "@/components/layout/signal-indicator";
 import { SignOutButton } from "@/components/layout/sign-out-button";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { cn } from "@/lib/utils";
@@ -71,6 +72,7 @@ export function SalesHeader({ profile }: { profile: Profile }) {
               <span className="hidden sm:inline">Admin</span>
             </Link>
           )}
+          <SignalIndicator />
           <ThemeToggle className="mr-0.5" />
           <NotificationBell userId={profile.id} role={profile.role} />
           <SignOutButton />

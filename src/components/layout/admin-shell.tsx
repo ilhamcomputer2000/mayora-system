@@ -16,6 +16,7 @@ import { createClient } from "@/lib/supabase/client";
 import { usePageVisible } from "@/lib/use-page-visible";
 import { IdleLogoutGuard } from "@/components/layout/idle-logout-guard";
 import { NotificationBell } from "@/components/layout/notification-bell";
+import { SignalIndicator } from "@/components/layout/signal-indicator";
 import { SignOutButton } from "@/components/layout/sign-out-button";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { cn } from "@/lib/utils";
@@ -271,6 +272,7 @@ export function AdminShell({
               <span className="hidden text-xs text-[#475569] lg:inline">
                 {profile.full_name}
               </span>
+              <SignalIndicator />
               <ThemeToggle />
               <NotificationBell
                 userId={profile.id}
