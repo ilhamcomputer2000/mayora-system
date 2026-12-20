@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Eye,
   Loader2,
+  Package,
   Pencil,
   Plus,
   RefreshCw,
@@ -30,6 +31,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import {
+  ImagePreviewDialog,
+  type ImagePreviewTarget,
+} from "@/components/ui/image-preview-dialog";
 import { Textarea } from "@/components/ui/textarea";
 import {
   TablePagination,
@@ -54,6 +59,17 @@ function wasEditedByAdmin(trx: Pick<TransactionWithItems, "created_at" | "update
   return updatedMs - createdMs > 1000;
 }
 
+function getProductImageSrc(
+  product?: Pick<Product, "image_key" | "image_url"> | null
+): string | null {
+  if (!product) return null;
+  if (product.image_url) return product.image_url;
+  if (product.image_key) {
+    return `/api/uploads/view?key=${encodeURIComponent(product.image_key)}`;
+  }
+  return null;
+}
+
 export function AdminDashboard({
   initialTransactions,
   initialFulfillmentMap = {},
@@ -61,7 +77,10 @@ export function AdminDashboard({
 }: {
   initialTransactions: TransactionWithItems[];
   initialFulfillmentMap?: Record<string, RequestFulfillmentInfo>;
-  products: Pick<Product, "id" | "sku_baru" | "sku_lama" | "nama_produk" | "harga">[];
+  products: Pick<
+    Product,
+    "id" | "sku_baru" | "sku_lama" | "nama_produk" | "harga" | "image_key" | "image_url"
+  >[];
 }) {
   const [transactions, setTransactions] =
     useState<TransactionWithItems[]>(initialTransactions);
@@ -87,6 +106,7 @@ export function AdminDashboard({
 
   // Modal detail / edit / hapus
   const [detailTrx, setDetailTrx] = useState<TransactionWithItems | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<ImagePreviewTarget | null>(null);
   const [editTrx, setEditTrx] = useState<TransactionWithItems | null>(null);
   const [editType, setEditType] = useState<TransactionType>("penjualan");
   const [editDate, setEditDate] = useState<string>("");
@@ -250,6 +270,20 @@ export function AdminDashboard({
       activeSalesCount: salesSet.size,
     };
   }, [transactions]);
+
+  const productMap = useMemo(() => {
+    const map = new Map<
+      string,
+      Pick<
+        Product,
+        "id" | "sku_baru" | "sku_lama" | "nama_produk" | "harga" | "image_key" | "image_url"
+      >
+    >();
+    for (const p of products) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [products]);
 
   const productPriceMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -960,7 +994,7 @@ export function AdminDashboard({
 
       {/* Dialog Detail Transaksi */}
       <Dialog open={Boolean(detailTrx)} onOpenChange={(o) => !o && setDetailTrx(null)}>
-        <DialogContent>
+        <DialogContent className="max-w-3xl">
           {detailTrx && (
             <>
               <DialogHeader>
@@ -998,6 +1032,7 @@ export function AdminDashboard({
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#475569]">
+                        <th className="px-3 py-2 font-medium whitespace-nowrap">Foto</th>
                         <th className="px-3 py-2 font-medium whitespace-nowrap">SKU Lama</th>
                         <th className="px-3 py-2 font-medium whitespace-nowrap">SKU Baru</th>
                         <th className="px-3 py-2 font-medium">Nama Produk</th>
@@ -1008,10 +1043,41 @@ export function AdminDashboard({
                     </thead>
                     <tbody className="divide-y divide-[#E2E8F0]">
                       {(detailTrx.transaction_items ?? []).map((item) => {
+                        const prod = productMap.get(item.product_id);
+                        const imgSrc = getProductImageSrc(prod);
                         const unitPrice = productPriceMap.get(item.product_id) ?? 0;
                         const subtotal = unitPrice * item.qty;
                         return (
                           <tr key={item.id}>
+                            <td className="px-3 py-2">
+                              {imgSrc ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewTarget({
+                                      src: imgSrc,
+                                      title: item.nama_produk_snapshot,
+                                      subtitle: item.sku_lama_snapshot
+                                        ? `SKU: ${item.sku_baru_snapshot} · LAMA: ${item.sku_lama_snapshot}`
+                                        : `SKU: ${item.sku_baru_snapshot}`,
+                                      openInNewTabUrl: imgSrc,
+                                    })
+                                  }
+                                  aria-label={`Lihat foto ${item.nama_produk_snapshot}`}
+                                  className="block rounded border border-[#E2E8F0] transition-colors hover:border-[#0F766E] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] cursor-zoom-in"
+                                >
+                                  <img
+                                    src={imgSrc}
+                                    alt={item.nama_produk_snapshot}
+                                    className="h-10 w-10 rounded object-cover"
+                                  />
+                                </button>
+                              ) : (
+                                <div className="flex h-10 w-10 items-center justify-center rounded border border-[#E2E8F0] bg-[#F8FAFC] text-[#94A3B8]">
+                                  <Package className="h-4 w-4" strokeWidth={1.5} />
+                                </div>
+                              )}
+                            </td>
                             <td className="px-3 py-2 font-mono text-[#475569] tabular-nums whitespace-nowrap">
                               {item.sku_lama_snapshot ?? "-"}
                             </td>
@@ -1037,7 +1103,7 @@ export function AdminDashboard({
                     <tfoot>
                       <tr className="border-t border-[#E2E8F0] bg-[#F8FAFC]">
                         <td
-                          colSpan={4}
+                          colSpan={5}
                           className="px-3 py-2.5 text-right text-xs font-semibold text-[#475569]"
                         >
                           Total
@@ -1418,6 +1484,10 @@ export function AdminDashboard({
           )}
         </DialogContent>
       </Dialog>
+      <ImagePreviewDialog
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+      />
     </div>
   );
 }
