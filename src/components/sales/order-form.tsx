@@ -84,6 +84,7 @@ export function OrderForm({
   const [selectedSalesId, setSelectedSalesId] = useState<string>(profile.id);
   const [search, setSearch] = useState<string>("");
   const [activeCategory, setActiveCategory] = useState<string>("SEMUA");
+  const [stockFilter, setStockFilter] = useState<"all" | "ready" | "empty">("all");
   const [showOnlySelected, setShowOnlySelected] = useState(false);
   const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
   const [notes, setNotes] = useState<string>("");
@@ -151,10 +152,28 @@ export function OrderForm({
     return ["SEMUA", ...Array.from(set).sort((a, b) => a.localeCompare(b))];
   }, [products]);
 
+  const stockCounts = useMemo(() => {
+    let ready = 0;
+    let empty = 0;
+    for (const p of products) {
+      if (activeCategory !== "SEMUA" && p.kategori !== activeCategory) continue;
+      if (Number(p.stok ?? 0) > 0) ready += 1;
+      else empty += 1;
+    }
+    return { ready, empty };
+  }, [products, activeCategory]);
+
   const filteredProducts = useMemo(() => {
     const needle = normalizeSearch(search);
     return products.filter((p) => {
       if (activeCategory !== "SEMUA" && p.kategori !== activeCategory) {
+        return false;
+      }
+      const stock = Number(p.stok ?? 0);
+      if (stockFilter === "ready" && stock <= 0) {
+        return false;
+      }
+      if (stockFilter === "empty" && stock > 0) {
         return false;
       }
       if (showOnlySelected && (qtyMap[p.id] ?? 0) <= 0) {
@@ -167,7 +186,7 @@ export function OrderForm({
       );
       return haystack.includes(needle);
     });
-  }, [products, activeCategory, search, showOnlySelected, qtyMap]);
+  }, [products, activeCategory, stockFilter, search, showOnlySelected, qtyMap]);
 
   const productById = useMemo(
     () => new Map(products.map((p) => [p.id, p])),
@@ -815,7 +834,7 @@ export function OrderForm({
               type="button"
               onClick={() => setShowOnlySelected((prev) => !prev)}
               className={cn(
-                "h-8 shrink-0 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer tabular-nums",
+                "h-8 shrink-0 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer tabular-nums whitespace-nowrap",
                 showOnlySelected
                   ? isSalesMode
                     ? "border-[#0F766E] bg-[#0F766E] text-white"
@@ -826,21 +845,66 @@ export function OrderForm({
               Dipilih ({selectedSkuCount})
             </button>
           )}
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setActiveCategory(cat)}
-              className={cn(
-                "h-8 shrink-0 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer",
-                activeCategory === cat
-                  ? "border-[#0F172A] bg-[#0F172A] text-white"
-                  : "border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
-              )}
-            >
-              {cat === "SEMUA" ? "Semua" : cat}
-            </button>
-          ))}
+          <button
+            type="button"
+            onClick={() => {
+              setStockFilter("all");
+              setActiveCategory("SEMUA");
+            }}
+            className={cn(
+              "h-8 shrink-0 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+              stockFilter === "all" && activeCategory === "SEMUA"
+                ? "border-[#0F172A] bg-[#0F172A] text-white"
+                : "border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+            )}
+          >
+            Semua
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setStockFilter((prev) => (prev === "ready" ? "all" : "ready"))
+            }
+            className={cn(
+              "h-8 shrink-0 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer tabular-nums whitespace-nowrap",
+              stockFilter === "ready"
+                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                : "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]"
+            )}
+          >
+            Stok Ready ({formatNumber(stockCounts.ready)})
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setStockFilter((prev) => (prev === "empty" ? "all" : "empty"))
+            }
+            className={cn(
+              "h-8 shrink-0 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer tabular-nums whitespace-nowrap",
+              stockFilter === "empty"
+                ? "border-[#BE123C] bg-[#BE123C] text-white"
+                : "border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C] hover:bg-[#FFE4E6]"
+            )}
+          >
+            Stok Kosong ({formatNumber(stockCounts.empty)})
+          </button>
+          {categories
+            .filter((cat) => cat !== "SEMUA")
+            .map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setActiveCategory(cat)}
+                className={cn(
+                  "h-8 shrink-0 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                  activeCategory === cat
+                    ? "border-[#0F172A] bg-[#0F172A] text-white"
+                    : "border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+                )}
+              >
+                {cat}
+              </button>
+            ))}
         </div>
       </div>
 
@@ -861,7 +925,10 @@ export function OrderForm({
             <p className="mt-1 text-xs text-[#475569]">
               Coba kata kunci lain atau ubah filter kategori.
             </p>
-            {(search || activeCategory !== "SEMUA" || showOnlySelected) && (
+            {(search ||
+              activeCategory !== "SEMUA" ||
+              stockFilter !== "all" ||
+              showOnlySelected) && (
               <Button
                 variant="outline"
                 size="sm"
@@ -869,6 +936,7 @@ export function OrderForm({
                 onClick={() => {
                   setSearch("");
                   setActiveCategory("SEMUA");
+                  setStockFilter("all");
                   setShowOnlySelected(false);
                 }}
               >
