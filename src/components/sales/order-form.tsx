@@ -6,6 +6,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronUp,
   Copy,
   Loader2,
   MessageCircle,
@@ -14,6 +15,7 @@ import {
   Plus,
   Search,
   Send,
+  Trash2,
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -102,6 +104,7 @@ export function OrderForm({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [lastSubmitted, setLastSubmitted] = useState<LastSubmittedReport | null>(null);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [cartPreviewOpen, setCartPreviewOpen] = useState(false);
   const [copiedWa, setCopiedWa] = useState(false);
 
   // Sinkronisasi produk aktif secara ringan jika Admin mengubah katalog
@@ -191,6 +194,25 @@ export function OrderForm({
       selectedItems: items,
     };
   }, [qtyMap, productById]);
+
+  const selectedPreviewItems = useMemo(() => {
+    return selectedItems
+      .map((item) => {
+        const product = productById.get(item.product_id);
+        const unitPrice = Number(product?.harga ?? 0);
+        return {
+          product_id: item.product_id,
+          qty: item.qty,
+          sku_baru: product?.sku_baru ?? item.product_id.slice(0, 8),
+          sku_lama: product?.sku_lama ?? null,
+          nama_produk: product?.nama_produk ?? "Produk",
+          stok: Number(product?.stok ?? 0),
+          harga: unitPrice,
+          subtotal: Math.round(unitPrice * item.qty * 100) / 100,
+        };
+      })
+      .sort((a, b) => a.nama_produk.localeCompare(b.nama_produk, "id"));
+  }, [selectedItems, productById]);
 
   function switchMode(nextMode: TransactionType) {
     setMode(nextMode);
@@ -969,6 +991,128 @@ export function OrderForm({
         )}
       </section>
 
+      {/* Preview Barang yang Sudah Ditambahkan */}
+      {selectedPreviewItems.length > 0 && (
+        <section
+          aria-label="Preview barang yang sudah dipilih"
+          className={cn(
+            "overflow-hidden rounded-lg border bg-white",
+            isSalesMode ? "border-[#99F6E4]" : "border-[#FDE68A]"
+          )}
+        >
+          <div
+            className={cn(
+              "flex items-center justify-between gap-2 border-b px-3.5 py-2.5",
+              isSalesMode
+                ? "border-[#99F6E4] bg-[#F0FDFA]"
+                : "border-[#FDE68A] bg-[#FFFBEB]"
+            )}
+          >
+            <div className="min-w-0">
+              <p
+                className={cn(
+                  "text-xs font-semibold",
+                  isSalesMode ? "text-[#0F766E]" : "text-[#B45309]"
+                )}
+              >
+                Preview Barang Dipilih ({formatNumber(selectedSkuCount)} SKU)
+              </p>
+              <p className="text-[11px] text-[#475569] tabular-nums">
+                Total {formatNumber(totalQty)} QTY
+                {totalHarga > 0 && ` · ${formatRupiah(totalHarga)}`}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setQtyMap({});
+                setShowOnlySelected(false);
+              }}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-[#FECDD3] bg-white px-2.5 text-[11px] font-medium text-[#BE123C] hover:bg-[#FFF1F2] cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+              Kosongkan
+            </button>
+          </div>
+
+          <ul className="max-h-72 divide-y divide-[#E2E8F0] overflow-y-auto">
+            {selectedPreviewItems.map((item) => {
+              const atCap = isSalesMode && item.stok > 0 && item.qty >= item.stok;
+              return (
+                <li
+                  key={item.product_id}
+                  className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-[11px] font-semibold text-[#0F172A] tabular-nums">
+                        {item.sku_baru}
+                      </span>
+                      <span className="truncate font-medium text-[#0F172A]">
+                        {item.nama_produk}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 font-mono text-[11px] text-[#475569] tabular-nums">
+                      {item.harga > 0 ? (
+                        <>
+                          {formatRupiah(item.harga)} × {formatNumber(item.qty)} ={" "}
+                          <span
+                            className={cn(
+                              "font-semibold",
+                              isSalesMode ? "text-[#0F766E]" : "text-[#B45309]"
+                            )}
+                          >
+                            {formatRupiah(item.subtotal)}
+                          </span>
+                        </>
+                      ) : (
+                        <span>QTY: {formatNumber(item.qty)}</span>
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setProductQty(item.product_id, item.qty - 1)}
+                      aria-label={`Kurangi QTY ${item.nama_produk}`}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded border border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F1F5F9] cursor-pointer"
+                    >
+                      <Minus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </button>
+                    <span className="min-w-[28px] text-center font-mono text-xs font-semibold text-[#0F172A] tabular-nums">
+                      {formatNumber(item.qty)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setProductQty(item.product_id, item.qty + 1)}
+                      disabled={atCap}
+                      aria-label={`Tambah QTY ${item.nama_produk}`}
+                      className={cn(
+                        "inline-flex h-8 w-8 items-center justify-center rounded border text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
+                        isSalesMode
+                          ? "border-[#0F766E] bg-[#0F766E] hover:bg-[#115E59]"
+                          : "border-[#B45309] bg-[#B45309] hover:bg-[#92400E]"
+                      )}
+                    >
+                      <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProductQty(item.product_id, 0)}
+                      aria-label={`Hapus ${item.nama_produk}`}
+                      className="ml-0.5 inline-flex h-8 w-8 items-center justify-center rounded text-[#BE123C] hover:bg-[#FFF1F2] cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
       {/* Catatan & Foto Bukti Opsional */}
       <section className="space-y-3 rounded-lg border border-[#E2E8F0] bg-white p-3.5 sm:p-4">
         <div className="space-y-1.5">
@@ -1079,9 +1223,33 @@ export function OrderForm({
       {/* Sticky Bottom Summary Bar */}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E2E8F0] bg-white">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-3 py-2.5 sm:px-4">
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-[#475569]">
-              {isSalesMode ? "Mode Penjualan" : "Mode Permintaan"}
+          <button
+            type="button"
+            onClick={() => {
+              if (selectedSkuCount > 0) setCartPreviewOpen(true);
+            }}
+            disabled={selectedSkuCount === 0}
+            className={cn(
+              "min-w-0 text-left rounded-md px-1.5 py-0.5 -mx-1.5 transition-colors",
+              selectedSkuCount > 0
+                ? "hover:bg-[#F8FAFC] cursor-pointer"
+                : "cursor-default"
+            )}
+            aria-label="Lihat daftar barang yang dipilih"
+          >
+            <p className="flex items-center gap-1 text-xs font-medium text-[#475569]">
+              <span>{isSalesMode ? "Mode Penjualan" : "Mode Permintaan"}</span>
+              {selectedSkuCount > 0 && (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-0.5 text-[11px] font-semibold",
+                    isSalesMode ? "text-[#0F766E]" : "text-[#B45309]"
+                  )}
+                >
+                  · Lihat daftar
+                  <ChevronUp className="h-3 w-3" strokeWidth={2} />
+                </span>
+              )}
             </p>
             <p className="truncate text-sm font-semibold text-[#0F172A] tabular-nums">
               {formatNumber(selectedSkuCount)} SKU dipilih · Total{" "}
@@ -1098,7 +1266,7 @@ export function OrderForm({
                 {formatRupiah(totalHarga)}
               </span>
             </p>
-          </div>
+          </button>
           <Button
             variant={isSalesMode ? "sales" : "request"}
             size="default"
@@ -1120,6 +1288,126 @@ export function OrderForm({
           </Button>
         </div>
       </div>
+
+      {/* Modal Preview Daftar Barang Dipilih */}
+      <Dialog open={cartPreviewOpen} onOpenChange={setCartPreviewOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              Barang Dipilih ({formatNumber(selectedSkuCount)} SKU)
+            </DialogTitle>
+            <DialogDescription className="tabular-nums">
+              {isSalesMode ? "Mode Penjualan" : "Mode Permintaan Barang"} · Total{" "}
+              {formatNumber(totalQty)} QTY · {formatRupiah(totalHarga)}
+            </DialogDescription>
+          </DialogHeader>
+
+          {selectedPreviewItems.length === 0 ? (
+            <p className="py-6 text-center text-sm text-[#475569]">
+              Belum ada barang yang dipilih.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              <ul className="max-h-72 divide-y divide-[#E2E8F0] overflow-y-auto rounded-md border border-[#E2E8F0]">
+                {selectedPreviewItems.map((item) => {
+                  const atCap = isSalesMode && item.stok > 0 && item.qty >= item.stok;
+                  return (
+                    <li
+                      key={item.product_id}
+                      className="flex items-center justify-between gap-2.5 px-3 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="font-mono text-[11px] font-semibold text-[#475569] tabular-nums">
+                          {item.sku_baru}
+                        </p>
+                        <p className="truncate font-medium text-[#0F172A]">
+                          {item.nama_produk}
+                        </p>
+                        {item.harga > 0 && (
+                          <p className="font-mono text-[11px] text-[#0F766E] tabular-nums">
+                            {formatRupiah(item.harga)} × {formatNumber(item.qty)} ={" "}
+                            {formatRupiah(item.subtotal)}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setProductQty(item.product_id, item.qty - 1)}
+                          aria-label={`Kurangi QTY ${item.nama_produk}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded border border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F1F5F9] cursor-pointer"
+                        >
+                          <Minus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        </button>
+                        <span className="min-w-[26px] text-center font-mono text-xs font-semibold tabular-nums">
+                          {formatNumber(item.qty)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setProductQty(item.product_id, item.qty + 1)}
+                          disabled={atCap}
+                          aria-label={`Tambah QTY ${item.nama_produk}`}
+                          className={cn(
+                            "inline-flex h-8 w-8 items-center justify-center rounded border text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
+                            isSalesMode
+                              ? "border-[#0F766E] bg-[#0F766E] hover:bg-[#115E59]"
+                              : "border-[#B45309] bg-[#B45309] hover:bg-[#92400E]"
+                          )}
+                        >
+                          <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setProductQty(item.product_id, 0)}
+                          aria-label={`Hapus ${item.nama_produk}`}
+                          className="ml-0.5 inline-flex h-8 w-8 items-center justify-center rounded text-[#BE123C] hover:bg-[#FFF1F2] cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              <div className="flex items-center justify-between rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs">
+                <span className="font-medium text-[#475569]">Total Harga</span>
+                <span
+                  className={cn(
+                    "font-mono text-sm font-bold tabular-nums",
+                    isSalesMode ? "text-[#0F766E]" : "text-[#B45309]"
+                  )}
+                >
+                  {formatRupiah(totalHarga)}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-[#BE123C] border-[#FECDD3] hover:bg-[#FFF1F2]"
+                  onClick={() => {
+                    setQtyMap({});
+                    setShowOnlySelected(false);
+                    setCartPreviewOpen(false);
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Kosongkan Semua
+                </Button>
+                <Button
+                  variant={isSalesMode ? "sales" : "request"}
+                  size="sm"
+                  onClick={() => setCartPreviewOpen(false)}
+                >
+                  Selesai Cek
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <ImagePreviewDialog
         target={previewTarget}
