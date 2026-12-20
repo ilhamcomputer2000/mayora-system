@@ -16,6 +16,7 @@ import {
   MessageCircle,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { usePageVisible } from "@/lib/use-page-visible";
 import {
   addDaysWIB,
   formatDateID,
@@ -58,12 +59,15 @@ export function SalesHistoryList({
 }) {
   const router = useRouter();
   const instanceId = useId();
+  const isPageVisible = usePageVisible();
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [realtimeLive, setRealtimeLive] = useState(false);
   const [period, setPeriod] = useState<PeriodFilter>("all");
 
-  // Sinkronisasi Realtime: otomatis segar saat Admin edit/hapus/selesaikan permintaan atau update stok/harga
+  // Sinkronisasi Realtime: otomatis segar saat Admin edit/hapus/selesaikan permintaan atau update stok/harga (auto-pause saat tab tersembunyi)
   useEffect(() => {
+    if (!isPageVisible) return;
+
     const supabase = createClient();
     const scheduleRefresh = () => {
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
@@ -98,7 +102,7 @@ export function SalesHistoryList({
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
       void supabase.removeChannel(channel);
     };
-  }, [instanceId, router]);
+  }, [instanceId, router, isPageVisible]);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [expandedId, setExpandedId] = useState<string | null>(
     transactions[0]?.id ?? null

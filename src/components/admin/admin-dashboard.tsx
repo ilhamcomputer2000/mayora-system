@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { usePageVisible } from "@/lib/use-page-visible";
 import { formatDateID, formatDateTimeWIB, getTodayWIB } from "@/lib/date";
 import { cn, formatNumber, formatRupiah, normalizeSearch } from "@/lib/utils";
 import {
@@ -90,6 +91,7 @@ export function AdminDashboard({
   >[];
 }) {
   const router = useRouter();
+  const isPageVisible = usePageVisible();
   const [transactions, setTransactions] =
     useState<TransactionWithItems[]>(initialTransactions);
   const [fulfillmentMap, setFulfillmentMap] = useState<
@@ -212,9 +214,16 @@ export function AdminDashboard({
     }
   }, []);
 
-  // Subscription Supabase Realtime dengan debounce & cleanup rapi
+  // Subscription Supabase Realtime dengan debounce, auto-pause saat tab tersembunyi & cleanup rapi
   useEffect(() => {
+    if (!isPageVisible) return;
+
     const supabase = createClient();
+
+    // Segarkan sekali saat tab kembali aktif untuk menangkap perubahan selama jeda
+    const resumeTimer = setTimeout(() => {
+      void fetchLatestTransactions(false);
+    }, 150);
 
     const scheduleRefresh = () => {
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
@@ -261,12 +270,13 @@ export function AdminDashboard({
       });
 
     return () => {
+      clearTimeout(resumeTimer);
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
       supabase.removeChannel(channel);
     };
-  }, [fetchLatestTransactions, router]);
+  }, [fetchLatestTransactions, router, isPageVisible]);
 
   // KPI Real Hari Ini (WIB)
   const todayKpi = useMemo(() => {

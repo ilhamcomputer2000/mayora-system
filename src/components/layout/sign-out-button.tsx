@@ -13,6 +13,16 @@ export function SignOutButton({ className }: { className?: string }) {
   async function handleSignOut() {
     setLoading(true);
     try {
+      try {
+        for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+          const key = window.localStorage.key(i);
+          if (key && key.startsWith("mayora_last_activity_")) {
+            window.localStorage.removeItem(key);
+          }
+        }
+      } catch {
+        // Abaikan error localStorage
+      }
       const supabase = createClient();
       await supabase.auth.signOut();
       router.push("/login");

@@ -11,6 +11,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { usePageVisible } from "@/lib/use-page-visible";
 import {
   addDaysWIB,
   formatDateID,
@@ -192,6 +193,7 @@ export function OverviewDashboard({
   initialAuditLogs: AuditLog[];
 }) {
   const instanceId = useId();
+  const isPageVisible = usePageVisible();
   const [transactions, setTransactions] =
     useState<TransactionWithItems[]>(initialTransactions);
   const [productSummary, setProductSummary] = useState<ProductSummary>(
@@ -283,7 +285,13 @@ export function OverviewDashboard({
   }, []);
 
   useEffect(() => {
+    if (!isPageVisible) return;
+
     const supabase = createClient();
+    const resumeTimer = setTimeout(() => {
+      void refreshData(false);
+    }, 150);
+
     const scheduleRefresh = () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
       debounceRef.current = setTimeout(() => {
@@ -323,10 +331,11 @@ export function OverviewDashboard({
       });
 
     return () => {
+      clearTimeout(resumeTimer);
       if (debounceRef.current) clearTimeout(debounceRef.current);
       void supabase.removeChannel(channel);
     };
-  }, [instanceId, refreshData]);
+  }, [instanceId, refreshData, isPageVisible]);
 
   const activeSalesAccounts = useMemo(
     () => profiles.filter((p) => p.role === "user" && p.is_active).length,

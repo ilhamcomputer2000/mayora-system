@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { usePageVisible } from "@/lib/use-page-visible";
 import { compressImageForUpload, formatFileSize } from "@/lib/image-compress";
 import { addDaysWIB, formatTimeWIB, getTodayWIB } from "@/lib/date";
 import { cn, formatNumber, formatRupiah, normalizeSearch } from "@/lib/utils";
@@ -75,6 +76,7 @@ export function OrderForm({
   storageEnabled,
 }: OrderFormProps) {
   const isAdmin = profile.role === "admin";
+  const isPageVisible = usePageVisible();
   const todayWib = useMemo(() => getTodayWIB(), []);
   const minSalesDate = useMemo(() => addDaysWIB(todayWib, -7), [todayWib]);
   const maxSalesDate = useMemo(() => addDaysWIB(todayWib, 1), [todayWib]);
@@ -109,8 +111,10 @@ export function OrderForm({
   const [cartPreviewOpen, setCartPreviewOpen] = useState(false);
   const [copiedWa, setCopiedWa] = useState(false);
 
-  // Sinkronisasi produk aktif secara ringan jika Admin mengubah katalog
+  // Sinkronisasi produk aktif secara ringan jika Admin mengubah katalog (auto-pause saat tab tersembunyi)
   useEffect(() => {
+    if (!isPageVisible) return;
+
     const supabase = createClient();
     const channel = supabase
       .channel("sales-products-sync")
@@ -133,7 +137,7 @@ export function OrderForm({
     return () => {
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [isPageVisible]);
 
   // Bersihkan object URL preview saat unmount atau diganti
   useEffect(() => {

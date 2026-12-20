@@ -12,6 +12,8 @@ import {
   Users,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { usePageVisible } from "@/lib/use-page-visible";
+import { IdleLogoutGuard } from "@/components/layout/idle-logout-guard";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { SignOutButton } from "@/components/layout/sign-out-button";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
@@ -38,6 +40,7 @@ export function AdminShell({
 }) {
   const pathname = usePathname();
   const instanceId = useId();
+  const isPageVisible = usePageVisible();
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [newSalesCount, setNewSalesCount] = useState(0);
   const [newRequestCount, setNewRequestCount] = useState(0);
@@ -104,10 +107,18 @@ export function AdminShell({
     };
   }, [isOnLiveTrx, profile.id, fetchUnreadCounts]);
 
-  // Realtime: pantau transaksi baru masuk saat Admin di halaman lain
+  // Realtime: pantau transaksi baru masuk saat Admin di halaman lain (auto-pause saat tab tersembunyi)
   useEffect(() => {
+    if (!isPageVisible) return;
+
     const supabase = createClient();
     const channelName = `admin-nav-badge-${profile.id}-${instanceId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+
+    const resumeTimer = !isOnLiveTrx
+      ? setTimeout(() => {
+          void fetchUnreadCounts();
+        }, 150)
+      : null;
 
     const channel = supabase
       .channel(channelName)
@@ -137,10 +148,11 @@ export function AdminShell({
       .subscribe();
 
     return () => {
+      if (resumeTimer) clearTimeout(resumeTimer);
       if (debounceRef.current) clearTimeout(debounceRef.current);
       void supabase.removeChannel(channel);
     };
-  }, [profile.id, instanceId, isOnLiveTrx, fetchUnreadCounts]);
+  }, [profile.id, instanceId, isOnLiveTrx, isPageVisible, fetchUnreadCounts]);
 
   const currentNav =
     NAV_ITEMS.find((item) =>
@@ -149,6 +161,7 @@ export function AdminShell({
 
   return (
     <div className="min-h-screen bg-[#F8FAFC]">
+      <IdleLogoutGuard userId={profile.id} role={profile.role} />
       {/* Sidebar Desktop (fixed agar tetap di tempat saat scroll data panjang) */}
       <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:w-60 lg:flex-col lg:border-r lg:border-[#E2E8F0] lg:bg-white">
         <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-[#E2E8F0] px-4">

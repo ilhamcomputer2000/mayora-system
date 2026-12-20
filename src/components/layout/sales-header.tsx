@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ClipboardList, History, LayoutDashboard } from "lucide-react";
+import { IdleLogoutGuard } from "@/components/layout/idle-logout-guard";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { SignOutButton } from "@/components/layout/sign-out-button";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
@@ -17,6 +18,7 @@ export function SalesHeader({ profile }: { profile: Profile }) {
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#E2E8F0] bg-white">
+      <IdleLogoutGuard userId={profile.id} role={profile.role} />
       <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-2 px-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-2.5">
           <Image

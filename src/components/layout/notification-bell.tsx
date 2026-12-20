@@ -13,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { usePageVisible } from "@/lib/use-page-visible";
 import { formatDateTimeWIB } from "@/lib/date";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -89,6 +90,7 @@ export function NotificationBell({
 }) {
   const router = useRouter();
   const instanceId = useId();
+  const isPageVisible = usePageVisible();
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -164,8 +166,10 @@ export function NotificationBell({
     };
   }, [userId]);
 
-  // Realtime sync untuk transaksi baru / perubahan produk
+  // Realtime sync untuk transaksi baru / perubahan produk (auto-pause saat tab tersembunyi)
   useEffect(() => {
+    if (!isPageVisible) return;
+
     const supabase = createClient();
 
     const scheduleReload = () => {
@@ -198,7 +202,7 @@ export function NotificationBell({
       if (debounceRef.current) clearTimeout(debounceRef.current);
       void supabase.removeChannel(channel);
     };
-  }, [userId, role, instanceId, loadNotifications]);
+  }, [userId, role, instanceId, isPageVisible, loadNotifications]);
 
   const unreadCount = useMemo(() => {
     return notifications.filter((item) =>

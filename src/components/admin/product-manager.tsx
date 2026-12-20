@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { usePageVisible } from "@/lib/use-page-visible";
 import { compressImageForUpload, formatFileSize } from "@/lib/image-compress";
 import { cn, formatNumber, formatRupiah, normalizeSearch } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -237,6 +238,7 @@ export function ProductManager({
   }, [filterMode, search]);
 
   const instanceId = useId();
+  const isPageVisible = usePageVisible();
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refreshProducts = useCallback(async () => {
@@ -249,8 +251,10 @@ export function ProductManager({
     if (data) setProducts(data);
   }, []);
 
-  // Sinkronisasi Realtime jika stok/produk berubah dari tab lain atau aksi Selesaikan Permintaan
+  // Sinkronisasi Realtime jika stok/produk berubah dari tab lain atau aksi Selesaikan Permintaan (auto-pause saat tab tersembunyi)
   useEffect(() => {
+    if (!isPageVisible) return;
+
     const supabase = createClient();
     const scheduleRefresh = () => {
       if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
@@ -273,7 +277,7 @@ export function ProductManager({
       if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
       void supabase.removeChannel(channel);
     };
-  }, [instanceId, refreshProducts]);
+  }, [instanceId, refreshProducts, isPageVisible]);
 
   function openCreateDialog() {
     setForm(EMPTY_FORM);

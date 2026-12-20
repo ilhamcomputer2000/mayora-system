@@ -6,6 +6,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, Loader2, Lock } from "lucide-react";
 import { createClient, isSupabasePublicConfigured } from "@/lib/supabase/client";
+import { getIdleActivityKey } from "@/components/layout/idle-logout-guard";
 import { loginSchema } from "@/lib/validators";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,7 +25,9 @@ export function LoginForm({
   const [serverError, setServerError] = useState<string | null>(
     initialError === "inactive"
       ? "Akun Anda sedang dinonaktifkan. Hubungi Admin untuk mengaktifkan kembali."
-      : null
+      : initialError === "timeout"
+        ? "Sesi Anda berakhir otomatis karena tidak ada aktivitas. Silakan masuk kembali."
+        : null
   );
 
   const {
@@ -76,6 +79,12 @@ export function LoginForm({
         "Akun Anda sedang dinonaktifkan. Hubungi Admin untuk bantuan."
       );
       return;
+    }
+
+    try {
+      window.localStorage.removeItem(getIdleActivityKey(data.user.id));
+    } catch {
+      // Abaikan error localStorage
     }
 
     const safeNext =
