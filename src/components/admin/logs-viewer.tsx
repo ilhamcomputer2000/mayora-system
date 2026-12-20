@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ExternalLink,
   Eye,
@@ -19,6 +19,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { formatDateTimeWIB, toDateWIB } from "@/lib/date";
 import { formatDeviceLabel } from "@/lib/device-info";
+import { usePageVisible } from "@/lib/use-page-visible";
 import { cn, formatNumber, normalizeSearch } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -256,8 +257,13 @@ export function LogsViewer({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<PageSize>(10);
   const [refreshing, setRefreshing] = useState(false);
+  const [realtimeState, setRealtimeState] = useState<
+    "connecting" | "live" | "disconnected"
+  >("connecting");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [detailLog, setDetailLog] = useState<AuditLog | null>(null);
+  const isPageVisible = usePageVisible();
+  const hasMountedRef = useRef(false);
 
   const profileMap = useMemo(() => {
     const map = new Map<string, ProfileMini>();
@@ -393,8 +399,8 @@ export function LogsViewer({
     [filteredRows, page, pageSize]
   );
 
-  const handleRefresh = useCallback(async () => {
-    setRefreshing(true);
+  const fetchLatestLogs = useCallback(async (showSpinner: boolean) => {
+    if (showSpinner) setRefreshing(true);
     setErrorMsg(null);
     try {
       const supabase = createClient();
@@ -404,14 +410,65 @@ export function LogsViewer({
         .order("created_at", { ascending: false })
         .limit(500);
       if (error) {
-        setErrorMsg(error.message);
+        if (showSpinner) setErrorMsg(error.message);
         return;
       }
       if (data) setLogs(data as AuditLog[]);
     } finally {
-      setRefreshing(false);
+      if (showSpinner) setRefreshing(false);
     }
   }, []);
+
+  const handleRefresh = useCallback(
+    () => fetchLatestLogs(true),
+    [fetchLatestLogs]
+  );
+
+  // Langganan Supabase Realtime ke public.audit_logs (auto-pause saat tab tersembunyi)
+  useEffect(() => {
+    if (!isPageVisible) return;
+
+    const supabase = createClient();
+    const resumeTimer = hasMountedRef.current
+      ? setTimeout(() => {
+          void fetchLatestLogs(false);
+        }, 150)
+      : null;
+    hasMountedRef.current = true;
+
+    const channel = supabase
+      .channel("admin-audit-logs-live")
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "audit_logs" },
+        (payload) => {
+          const incoming = payload.new as AuditLog | undefined;
+          if (!incoming?.id) return;
+          setLogs((prev) => {
+            if (prev.some((row) => row.id === incoming.id)) return prev;
+            return [incoming, ...prev].slice(0, 500);
+          });
+        }
+      )
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          setRealtimeState("live");
+        } else if (
+          status === "CLOSED" ||
+          status === "CHANNEL_ERROR" ||
+          status === "TIMED_OUT"
+        ) {
+          setRealtimeState("disconnected");
+        } else {
+          setRealtimeState("connecting");
+        }
+      });
+
+    return () => {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      void supabase.removeChannel(channel);
+    };
+  }, [fetchLatestLogs, isPageVisible]);
 
   const activeDetail = useMemo(
     () =>
@@ -426,11 +483,39 @@ export function LogsViewer({
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-[#0F172A]">
-            Logs Aktivitas &amp; Sesi
-          </h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-semibold text-[#0F172A]">
+              Logs Aktivitas &amp; Sesi
+            </h1>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium",
+                realtimeState === "live"
+                  ? "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+                  : realtimeState === "connecting"
+                    ? "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]"
+                    : "border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]"
+              )}
+            >
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  realtimeState === "live"
+                    ? "bg-[#15803D]"
+                    : realtimeState === "connecting"
+                      ? "bg-[#B45309]"
+                      : "bg-[#BE123C]"
+                )}
+              />
+              {realtimeState === "live"
+                ? "Live"
+                : realtimeState === "connecting"
+                  ? "Menghubungkan"
+                  : "Terputus"}
+            </span>
+          </div>
           <p className="mt-0.5 text-xs text-[#475569]">
-            Riwayat login, logout manual, logout otomatis sesi, perangkat, IP, perkiraan lokasi, dan aktivitas akun.
+            Data otomatis terbarui saat ada login, logout, atau aktivitas akun baru.
           </p>
         </div>
         <Button
