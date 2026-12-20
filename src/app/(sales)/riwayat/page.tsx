@@ -19,32 +19,36 @@ export default async function SalesHistoryPage() {
     .eq("sales_user_id", auth.userId)
     .order("trx_date", { ascending: false })
     .order("created_at", { ascending: false })
-    .limit(100);
+    .limit(1000);
 
   const transactions = (data ?? []) as TransactionWithItems[];
   const requestTrxs = transactions.filter((t) => t.type === "permintaan_barang");
   const requestIds = requestTrxs.map((t) => t.id);
-  const requestProductIds = Array.from(
+  const allProductIds = Array.from(
     new Set(
-      requestTrxs.flatMap((t) =>
+      transactions.flatMap((t) =>
         (t.transaction_items ?? []).map((item) => item.product_id)
       )
     )
   );
 
-  const [fulfillmentMap, stockRes] = await Promise.all([
+  const [fulfillmentMap, productsRes] = await Promise.all([
     getRequestFulfillmentMap(requestIds),
-    requestProductIds.length > 0
+    allProductIds.length > 0
       ? supabase
           .from("products")
-          .select("id, stok")
-          .in("id", requestProductIds)
-      : Promise.resolve({ data: [] as { id: string; stok: number }[] }),
+          .select("id, stok, harga")
+          .in("id", allProductIds)
+      : Promise.resolve({
+          data: [] as { id: string; stok: number; harga: number }[],
+        }),
   ]);
 
   const currentStockMap: Record<string, number> = {};
-  for (const row of stockRes.data ?? []) {
+  const productPriceMap: Record<string, number> = {};
+  for (const row of productsRes.data ?? []) {
     currentStockMap[row.id] = Number(row.stok ?? 0);
+    productPriceMap[row.id] = Number(row.harga ?? 0);
   }
 
   return (
@@ -69,6 +73,7 @@ export default async function SalesHistoryPage() {
         transactions={transactions}
         fulfillmentMap={fulfillmentMap}
         currentStockMap={currentStockMap}
+        productPriceMap={productPriceMap}
       />
     </div>
   );
