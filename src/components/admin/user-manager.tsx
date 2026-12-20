@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -11,11 +11,12 @@ import {
   Loader2,
   Pencil,
   Plus,
+  Search,
   Upload,
   X,
 } from "lucide-react";
 import { formatDateTimeWIB } from "@/lib/date";
-import { cn } from "@/lib/utils";
+import { cn, normalizeSearch } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -61,10 +62,14 @@ interface ImportResponse {
   results: ImportRowResult[];
 }
 
+type UserFilterMode = "all" | "sales" | "admin" | "active" | "inactive";
+
 export function UserManager({ currentAdminId }: { currentAdminId: string }) {
   const router = useRouter();
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [filterMode, setFilterMode] = useState<UserFilterMode>("all");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<PageSize>(10);
   const [feedback, setFeedback] = useState<{
@@ -337,6 +342,39 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
     }
   }
 
+  const salesCount = useMemo(
+    () => users.filter((u) => u.role === "user").length,
+    [users]
+  );
+
+  const adminCount = useMemo(
+    () => users.filter((u) => u.role === "admin").length,
+    [users]
+  );
+
+  const filteredUsers = useMemo(() => {
+    const needle = normalizeSearch(search);
+    return users.filter((u) => {
+      if (filterMode === "sales" && u.role !== "user") return false;
+      if (filterMode === "admin" && u.role !== "admin") return false;
+      if (filterMode === "active" && !u.is_active) return false;
+      if (filterMode === "inactive" && u.is_active) return false;
+      if (!needle) return true;
+
+      const roleLabel = u.role === "admin" ? "admin" : "sales user";
+      const statusLabel = u.is_active ? "aktif" : "nonaktif";
+      const haystack = normalizeSearch(
+        `${u.full_name} ${u.email ?? ""} ${roleLabel} ${statusLabel}`
+      );
+      return haystack.includes(needle);
+    });
+  }, [users, search, filterMode]);
+
+  const { pageItems: paginatedUsers, safePage } = useMemo(
+    () => paginateItems(filteredUsers, page, pageSize),
+    [filteredUsers, page, pageSize]
+  );
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -405,6 +443,67 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
         </div>
       )}
 
+      {/* Pencarian & Filter Akun */}
+      <div className="flex flex-col gap-2.5 rounded-lg border border-[#E2E8F0] bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative flex-1 sm:max-w-md">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+            strokeWidth={1.75}
+          />
+          <Input
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Cari nama, email, role, atau status..."
+            className="h-10 pl-9 pr-9"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setPage(1);
+              }}
+              aria-label="Hapus pencarian"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
+            >
+              <X className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { key: "all", label: `Semua (${users.length})` },
+              { key: "sales", label: `Sales (${salesCount})` },
+              { key: "admin", label: `Admin (${adminCount})` },
+              { key: "active", label: "Aktif" },
+              { key: "inactive", label: "Nonaktif" },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => {
+                setFilterMode(item.key);
+                setPage(1);
+              }}
+              className={cn(
+                "h-9 rounded-md border px-3 text-xs font-medium transition-colors cursor-pointer tabular-nums",
+                filterMode === item.key
+                  ? "border-[#0F172A] bg-[#0F172A] text-white"
+                  : "border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F8FAFC]"
+              )}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="overflow-hidden rounded-lg border border-[#E2E8F0] bg-white">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -426,14 +525,16 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
                     <Loader2 className="mx-auto h-5 w-5 animate-spin text-[#64748B]" strokeWidth={1.75} />
                   </td>
                 </tr>
-              ) : users.length === 0 ? (
+              ) : filteredUsers.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-10 text-center text-sm text-[#475569]">
-                    Belum ada akun terdaftar.
+                    {users.length === 0
+                      ? "Belum ada akun terdaftar."
+                      : "Tidak ada akun yang cocok dengan pencarian atau filter saat ini."}
                   </td>
                 </tr>
               ) : (
-                paginateItems(users, page, pageSize).pageItems.map((u) => {
+                paginatedUsers.map((u) => {
                   const isSelf = u.id === currentAdminId;
                   return (
                     <tr key={u.id} className="hover:bg-[#F8FAFC]">
@@ -507,8 +608,8 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
         </div>
         {!loading && (
           <TablePagination
-            totalItems={users.length}
-            page={page}
+            totalItems={filteredUsers.length}
+            page={safePage}
             pageSize={pageSize}
             onPageChange={setPage}
             onPageSizeChange={setPageSize}
