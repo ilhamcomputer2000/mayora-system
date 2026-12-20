@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getApiAuth } from "@/lib/auth";
+import { getRequestFulfillmentMap } from "@/lib/request-status";
 import { createClient } from "@/lib/supabase/server";
 import type { Json } from "@/types/database";
 
@@ -181,6 +182,32 @@ function formatAuditNotification(
         accent: "sales",
       };
     }
+    case "IMPORT_PRODUCTS": {
+      const createdVal = after?.created;
+      const createdNum = typeof createdVal === "number" ? createdVal : 0;
+      const fileName = pickString(after, "file_name") ?? "file Excel";
+      return {
+        id: `audit-${row.id}`,
+        category: "produk",
+        title: "Import Produk Massal",
+        description: `${actorName} mengimpor ${createdNum} produk baru dari ${fileName}.`,
+        href: "/admin/produk",
+        created_at: row.created_at,
+        accent: "sales",
+      };
+    }
+    case "FULFILL_REQUEST": {
+      const salesName = pickString(after, "sales_name_snapshot") ?? "Sales";
+      return {
+        id: `audit-${row.id}`,
+        category: "transaksi",
+        title: "Permintaan Selesai Diperbarui",
+        description: `${actorName} menyelesaikan permintaan barang milik ${salesName}.`,
+        href: "/admin",
+        created_at: row.created_at,
+        accent: "sales",
+      };
+    }
     default:
       return {
         id: `audit-${row.id}`,
@@ -295,6 +322,11 @@ export async function GET() {
     .order("updated_at", { ascending: false })
     .limit(25);
 
+  const requestIds = (ownTrx ?? [])
+    .filter((t) => t.type === "permintaan_barang")
+    .map((t) => t.id);
+  const fulfillmentMap = await getRequestFulfillmentMap(requestIds);
+
   for (const trx of ownTrx ?? []) {
     const trxItems = Array.isArray(trx.transaction_items)
       ? trx.transaction_items
@@ -305,9 +337,24 @@ export async function GET() {
       0
     );
     const isSales = trx.type === "penjualan";
+    const fulfillment = !isSales ? fulfillmentMap[trx.id] : undefined;
+    const isFulfilled = fulfillment?.status === "selesai";
     const createdMs = new Date(trx.created_at).getTime();
     const updatedMs = new Date(trx.updated_at).getTime();
     const wasUpdated = updatedMs - createdMs > 5000;
+
+    if (!isSales && isFulfilled) {
+      items.push({
+        id: `trx-${trx.id}-fulfilled`,
+        category: "transaksi",
+        title: "Permintaan Barang Selesai Diperbarui",
+        description: `${skuCount} SKU · ${totalQty} QTY · Stok sudah diperbarui Admin.`,
+        href: "/riwayat",
+        created_at: fulfillment?.fulfilled_at ?? trx.updated_at,
+        accent: "sales",
+      });
+      continue;
+    }
 
     items.push({
       id: `trx-${trx.id}-${wasUpdated ? "upd" : "new"}`,

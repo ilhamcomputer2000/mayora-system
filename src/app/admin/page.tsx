@@ -1,5 +1,6 @@
 import { AdminDashboard } from "@/components/admin/admin-dashboard";
 import { requireAdmin } from "@/lib/auth";
+import { getRequestFulfillmentMap } from "@/lib/request-status";
 import { createClient } from "@/lib/supabase/server";
 import type { TransactionWithItems } from "@/types/database";
 
@@ -25,6 +26,12 @@ export default async function AdminDashboardPage() {
         .order("nama_produk", { ascending: true }),
     ]);
 
+  const txRows = (transactions ?? []) as TransactionWithItems[];
+  const requestIds = txRows
+    .filter((t) => t.type === "permintaan_barang")
+    .map((t) => t.id);
+  const initialFulfillmentMap = await getRequestFulfillmentMap(requestIds);
+
   return (
     <div className="space-y-4">
       {trxErr && (
@@ -33,7 +40,8 @@ export default async function AdminDashboardPage() {
         </div>
       )}
       <AdminDashboard
-        initialTransactions={(transactions ?? []) as TransactionWithItems[]}
+        initialTransactions={txRows}
+        initialFulfillmentMap={initialFulfillmentMap}
         products={products ?? []}
       />
     </div>

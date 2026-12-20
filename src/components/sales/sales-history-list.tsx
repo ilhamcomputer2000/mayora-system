@@ -1,27 +1,35 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import {
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   ExternalLink,
   FileText,
   Lock,
   MessageCircle,
 } from "lucide-react";
-import { formatDateID, formatTimeWIB } from "@/lib/date";
-import { formatNumber } from "@/lib/utils";
+import { formatDateID, formatDateTimeWIB, formatTimeWIB } from "@/lib/date";
+import { cn, formatNumber } from "@/lib/utils";
 import {
   buildWhatsAppReportMessage,
   buildWhatsAppShareUrl,
 } from "@/lib/whatsapp";
 import { Badge } from "@/components/ui/badge";
+import type { RequestFulfillmentInfo } from "@/lib/request-status";
 import type { TransactionWithItems } from "@/types/database";
 
 export function SalesHistoryList({
   transactions,
+  fulfillmentMap = {},
+  currentStockMap = {},
 }: {
   transactions: TransactionWithItems[];
+  fulfillmentMap?: Record<string, RequestFulfillmentInfo>;
+  currentStockMap?: Record<string, number>;
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(
     transactions[0]?.id ?? null
@@ -51,6 +59,8 @@ export function SalesHistoryList({
         const totalQty = items.reduce((acc, item) => acc + item.qty, 0);
         const isSales = trx.type === "penjualan";
         const isExpanded = expandedId === trx.id;
+        const fulfillment = !isSales ? fulfillmentMap[trx.id] : undefined;
+        const isFulfilled = fulfillment?.status === "selesai";
 
         return (
           <article
@@ -67,10 +77,22 @@ export function SalesHistoryList({
                   <Badge variant={isSales ? "sales" : "request"}>
                     {isSales ? "Penjualan" : "Permintaan Barang"}
                   </Badge>
-                  <Badge variant="neutral" className="gap-1">
-                    <Lock className="h-3 w-3" strokeWidth={1.75} />
-                    Terkirim
-                  </Badge>
+                  {isSales ? (
+                    <Badge variant="neutral" className="gap-1">
+                      <Lock className="h-3 w-3" strokeWidth={1.75} />
+                      Terkirim
+                    </Badge>
+                  ) : isFulfilled ? (
+                    <Badge variant="success" className="gap-1">
+                      <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
+                      Selesai Diperbarui
+                    </Badge>
+                  ) : (
+                    <Badge variant="request" className="gap-1">
+                      <Clock className="h-3 w-3" strokeWidth={1.75} />
+                      Menunggu Update Admin
+                    </Badge>
+                  )}
                 </div>
                 <p className="text-sm font-medium text-[#0F172A] tabular-nums">
                   {formatDateID(trx.trx_date)} · {formatTimeWIB(trx.created_at)}
@@ -78,6 +100,11 @@ export function SalesHistoryList({
                 <p className="text-xs text-[#475569] tabular-nums">
                   {formatNumber(items.length)} SKU · Total {formatNumber(totalQty)} QTY
                 </p>
+                {!isSales && isFulfilled && fulfillment?.fulfilled_at && (
+                  <p className="text-[11px] font-medium text-[#15803D] tabular-nums">
+                    Barang sudah diperbarui · {formatDateTimeWIB(fulfillment.fulfilled_at)}
+                  </p>
+                )}
               </div>
               {isExpanded ? (
                 <ChevronUp className="h-4 w-4 shrink-0 text-[#64748B]" strokeWidth={1.75} />
@@ -88,34 +115,90 @@ export function SalesHistoryList({
 
             {isExpanded && (
               <div className="border-t border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 space-y-3">
+                {!isSales && isFulfilled && (
+                  <div className="flex flex-col gap-2 rounded-md border border-[#BBF7D0] bg-[#F0FDF4] p-3 text-xs text-[#15803D] sm:flex-row sm:items-center sm:justify-between">
+                    <div className="space-y-0.5">
+                      <p className="font-semibold">
+                        Barang sudah selesai diperbarui oleh Admin
+                      </p>
+                      {fulfillment?.fulfill_note && (
+                        <p className="text-[#166534]">
+                          Catatan Admin: {fulfillment.fulfill_note}
+                        </p>
+                      )}
+                      {fulfillment?.fulfilled_at && (
+                        <p className="text-[11px] text-[#166534]/90 tabular-nums">
+                          Waktu update: {formatDateTimeWIB(fulfillment.fulfilled_at)}
+                        </p>
+                      )}
+                    </div>
+                    <Link
+                      href="/"
+                      className="pressable inline-flex h-8 shrink-0 items-center justify-center rounded-md bg-[#0F766E] px-3 text-xs font-medium text-white hover:bg-[#115E59]"
+                    >
+                      Input Penjualan
+                    </Link>
+                  </div>
+                )}
+
+                {!isSales && !isFulfilled && (
+                  <div className="rounded-md border border-[#FDE68A] bg-[#FFFBEB] p-2.5 text-xs text-[#92400E]">
+                    Menunggu Admin memperbarui stok produk. Status akan berubah menjadi <strong>Selesai Diperbarui</strong> setelah Admin memproses permintaan ini.
+                  </div>
+                )}
+
                 <div className="overflow-x-auto rounded-md border border-[#E2E8F0] bg-white">
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#475569]">
                         <th className="px-3 py-2 font-medium">SKU</th>
                         <th className="px-3 py-2 font-medium">Nama Produk</th>
+                        {!isSales && (
+                          <th className="px-3 py-2 text-right font-medium whitespace-nowrap">
+                            Stok Kini
+                          </th>
+                        )}
                         <th className="px-3 py-2 text-right font-medium">QTY</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E2E8F0]">
-                      {items.map((item) => (
-                        <tr key={item.id}>
-                          <td className="px-3 py-2 font-mono text-[11px] text-[#0F172A] whitespace-nowrap tabular-nums">
-                            {item.sku_baru_snapshot}
-                            {item.sku_lama_snapshot && (
-                              <span className="ml-1 text-[#64748B]">
-                                ({item.sku_lama_snapshot})
-                              </span>
+                      {items.map((item) => {
+                        const liveStock = currentStockMap[item.product_id];
+                        return (
+                          <tr key={item.id}>
+                            <td className="px-3 py-2 font-mono text-[11px] text-[#0F172A] whitespace-nowrap tabular-nums">
+                              {item.sku_baru_snapshot}
+                              {item.sku_lama_snapshot && (
+                                <span className="ml-1 text-[#64748B]">
+                                  ({item.sku_lama_snapshot})
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2 text-[#0F172A]">
+                              {item.nama_produk_snapshot}
+                            </td>
+                            {!isSales && (
+                              <td
+                                className={cn(
+                                  "px-3 py-2 text-right font-mono font-medium tabular-nums whitespace-nowrap",
+                                  liveStock === undefined
+                                    ? "text-[#94A3B8]"
+                                    : liveStock === 0
+                                      ? "text-[#BE123C]"
+                                      : "text-[#0F766E]"
+                                )}
+                              >
+                                {liveStock === undefined
+                                  ? "-"
+                                  : formatNumber(liveStock)}
+                              </td>
                             )}
-                          </td>
-                          <td className="px-3 py-2 text-[#0F172A]">
-                            {item.nama_produk_snapshot}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono font-semibold text-[#0F172A] tabular-nums">
-                            {formatNumber(item.qty)}
-                          </td>
-                        </tr>
-                      ))}
+                            <td className="px-3 py-2 text-right font-mono font-semibold text-[#0F172A] tabular-nums">
+                              {formatNumber(item.qty)}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

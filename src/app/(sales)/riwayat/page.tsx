@@ -1,6 +1,7 @@
 import { Info } from "lucide-react";
 import { SalesHistoryList } from "@/components/sales/sales-history-list";
 import { requireActiveUser } from "@/lib/auth";
+import { getRequestFulfillmentMap } from "@/lib/request-status";
 import { createClient } from "@/lib/supabase/server";
 import type { TransactionWithItems } from "@/types/database";
 
@@ -20,6 +21,32 @@ export default async function SalesHistoryPage() {
     .order("created_at", { ascending: false })
     .limit(100);
 
+  const transactions = (data ?? []) as TransactionWithItems[];
+  const requestTrxs = transactions.filter((t) => t.type === "permintaan_barang");
+  const requestIds = requestTrxs.map((t) => t.id);
+  const requestProductIds = Array.from(
+    new Set(
+      requestTrxs.flatMap((t) =>
+        (t.transaction_items ?? []).map((item) => item.product_id)
+      )
+    )
+  );
+
+  const [fulfillmentMap, stockRes] = await Promise.all([
+    getRequestFulfillmentMap(requestIds),
+    requestProductIds.length > 0
+      ? supabase
+          .from("products")
+          .select("id, stok")
+          .in("id", requestProductIds)
+      : Promise.resolve({ data: [] as { id: string; stok: number }[] }),
+  ]);
+
+  const currentStockMap: Record<string, number> = {};
+  for (const row of stockRes.data ?? []) {
+    currentStockMap[row.id] = Number(row.stok ?? 0);
+  }
+
   return (
     <div className="space-y-4">
       <div className="space-y-1">
@@ -27,7 +54,7 @@ export default async function SalesHistoryPage() {
         <p className="flex items-start gap-1.5 text-xs text-[#475569]">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]" strokeWidth={1.75} />
           <span>
-            Data yang sudah dikirim terkunci. Hubungi Admin jika perlu revisi.
+            Data yang sudah dikirim terkunci. Status Permintaan Barang akan otomatis berubah menjadi <strong>Selesai Diperbarui</strong> setelah Admin memperbarui stok.
           </span>
         </p>
       </div>
@@ -38,7 +65,11 @@ export default async function SalesHistoryPage() {
         </div>
       )}
 
-      <SalesHistoryList transactions={(data ?? []) as TransactionWithItems[]} />
+      <SalesHistoryList
+        transactions={transactions}
+        fulfillmentMap={fulfillmentMap}
+        currentStockMap={currentStockMap}
+      />
     </div>
   );
 }

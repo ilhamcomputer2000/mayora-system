@@ -98,6 +98,7 @@ export function OrderForm({
   const idempotencyKeyRef = useRef<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [lastSubmitted, setLastSubmitted] = useState<LastSubmittedReport | null>(null);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
@@ -191,9 +192,88 @@ export function OrderForm({
     };
   }, [qtyMap, productById]);
 
+  function switchMode(nextMode: TransactionType) {
+    setMode(nextMode);
+    setSuccessMsg(null);
+    setErrorMsg(null);
+    setInfoNotice(null);
+
+    if (nextMode === "penjualan") {
+      let removedZeroStock = 0;
+      let clampedCount = 0;
+      setQtyMap((prev) => {
+        const next: Record<string, number> = {};
+        for (const [productId, qty] of Object.entries(prev)) {
+          const prod = productById.get(productId);
+          const availableStock = Number(prod?.stok ?? 0);
+          if (!prod || availableStock <= 0) {
+            removedZeroStock += 1;
+            continue;
+          }
+          if (qty > availableStock) {
+            next[productId] = availableStock;
+            clampedCount += 1;
+          } else {
+            next[productId] = qty;
+          }
+        }
+        return next;
+      });
+
+      const notices: string[] = [];
+      if (removedZeroStock > 0) {
+        notices.push(
+          `${removedZeroStock} produk dengan stok 0 dihapus dari mode Penjualan.`
+        );
+      }
+      if (clampedCount > 0) {
+        notices.push(
+          `QTY ${clampedCount} produk disesuaikan dengan stok tersedia.`
+        );
+      }
+      if (notices.length > 0) {
+        setInfoNotice(
+          `${notices.join(" ")} Gunakan tab Permintaan Barang untuk meminta update stok ke Admin.`
+        );
+      }
+    }
+  }
+
+  function requestOutOfStockProduct(product: Product) {
+    setMode("permintaan_barang");
+    setSuccessMsg(null);
+    setErrorMsg(null);
+    setInfoNotice(
+      `Dialihkan ke Permintaan Barang untuk "${product.nama_produk}" (SKU ${product.sku_baru}). Kirim permintaan agar Admin memperbarui stok.`
+    );
+    setQtyMap((prev) => ({
+      ...prev,
+      [product.id]: Math.max(1, prev[product.id] ?? 1),
+    }));
+  }
+
   function setProductQty(productId: string, nextValue: number) {
+    const prod = productById.get(productId);
+    const availableStock = Number(prod?.stok ?? 0);
+
+    if (mode === "penjualan") {
+      if (availableStock <= 0) {
+        setErrorMsg(
+          `Stok "${prod?.nama_produk ?? "produk ini"}" sedang 0. Ajukan melalui tab Permintaan Barang terlebih dahulu agar diupdate Admin.`
+        );
+        return;
+      }
+      if (Number.isFinite(nextValue) && Math.floor(nextValue) > availableStock) {
+        setErrorMsg(
+          `QTY "${prod?.nama_produk ?? "produk ini"}" melebihi stok tersedia (${formatNumber(availableStock)}). Untuk tambah stok, gunakan tab Permintaan Barang.`
+        );
+      }
+    }
+
+    const maxAllowed =
+      mode === "penjualan" ? Math.max(0, availableStock) : 999999;
     const safe = Number.isFinite(nextValue)
-      ? Math.max(0, Math.min(999999, Math.floor(nextValue)))
+      ? Math.max(0, Math.min(maxAllowed, Math.floor(nextValue)))
       : 0;
     setQtyMap((prev) => {
       if (safe === 0) {
@@ -285,6 +365,31 @@ export function OrderForm({
     if (selectedItems.length === 0) {
       setErrorMsg("Pilih minimal 1 produk dengan QTY lebih dari 0.");
       return;
+    }
+
+    if (mode === "penjualan") {
+      const zeroStockItem = selectedItems.find((item) => {
+        const prod = productById.get(item.product_id);
+        return !prod || Number(prod.stok ?? 0) <= 0;
+      });
+      if (zeroStockItem) {
+        const prod = productById.get(zeroStockItem.product_id);
+        setErrorMsg(
+          `Produk "${prod?.nama_produk ?? "-"}" memiliki stok 0 dan tidak dapat dijual. Gunakan tab Permintaan Barang agar diupdate Admin.`
+        );
+        return;
+      }
+      const overStockItem = selectedItems.find((item) => {
+        const prod = productById.get(item.product_id);
+        return prod && item.qty > Number(prod.stok ?? 0);
+      });
+      if (overStockItem) {
+        const prod = productById.get(overStockItem.product_id);
+        setErrorMsg(
+          `QTY "${prod?.nama_produk ?? "-"}" (${formatNumber(overStockItem.qty)}) melebihi stok tersedia (${formatNumber(Number(prod?.stok ?? 0))}).`
+        );
+        return;
+      }
     }
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(trxDate)) {
@@ -402,10 +507,7 @@ export function OrderForm({
           type="button"
           role="tab"
           aria-selected={isSalesMode}
-          onClick={() => {
-            setMode("penjualan");
-            setSuccessMsg(null);
-          }}
+          onClick={() => switchMode("penjualan")}
           className={cn(
             "pressable flex h-12 items-center justify-center rounded-md border text-sm font-semibold cursor-pointer",
             isSalesMode
@@ -419,10 +521,7 @@ export function OrderForm({
           type="button"
           role="tab"
           aria-selected={!isSalesMode}
-          onClick={() => {
-            setMode("permintaan_barang");
-            setSuccessMsg(null);
-          }}
+          onClick={() => switchMode("permintaan_barang")}
           className={cn(
             "pressable flex h-12 items-center justify-center rounded-md border text-sm font-semibold cursor-pointer",
             !isSalesMode
@@ -433,6 +532,26 @@ export function OrderForm({
           Permintaan Barang
         </button>
       </div>
+
+      {infoNotice && (
+        <div
+          role="status"
+          className="flex items-start justify-between gap-2 rounded-md border border-[#FDE68A] bg-[#FFFBEB] p-3 text-xs text-[#92400E]"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" strokeWidth={1.75} />
+            <span>{infoNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setInfoNotice(null)}
+            className="text-[#B45309] hover:opacity-75 cursor-pointer"
+            aria-label="Tutup pemberitahuan"
+          >
+            <X className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+        </div>
+      )}
 
       {/* Status Alert */}
       {successMsg && (
@@ -666,11 +785,17 @@ export function OrderForm({
               const qty = qtyMap[product.id] ?? 0;
               const imgSrc = getProductImageSrc(product);
 
+              const stock = Number(product.stok ?? 0);
+              const isOutOfStock = stock <= 0;
+              const isBlockedForSales = isSalesMode && isOutOfStock;
+              const isAtStockCap = isSalesMode && !isOutOfStock && qty >= stock;
+
               return (
                 <li
                   key={product.id}
                   className={cn(
                     "flex flex-col gap-2.5 px-3 py-3 transition-colors sm:flex-row sm:items-center sm:justify-between sm:px-3.5",
+                    isBlockedForSales && "bg-[#FFF1F2]/40",
                     qty > 0 && (isSalesMode ? "bg-[#F0FDFA]/70" : "bg-[#FFFBEB]/70")
                   )}
                 >
@@ -765,55 +890,78 @@ export function OrderForm({
                   </div>
 
                   {/* Stepper QTY minimal 44x44px */}
-                  <div className="flex shrink-0 items-center justify-end gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setProductQty(product.id, qty - 1)}
-                      disabled={qty === 0}
-                      aria-label={`Kurangi QTY ${product.nama_produk}`}
-                      className="pressable inline-flex h-11 w-11 items-center justify-center rounded-md border border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F1F5F9] disabled:opacity-40 cursor-pointer"
-                    >
-                      <Minus className="h-4 w-4" strokeWidth={1.75} />
-                    </button>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      max={999999}
-                      value={qty === 0 ? "" : qty}
-                      placeholder="0"
-                      aria-label={`QTY ${product.nama_produk}`}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (raw === "") {
-                          setProductQty(product.id, 0);
-                        } else {
-                          setProductQty(product.id, parseInt(raw, 10));
-                        }
-                      }}
-                      className={cn(
-                        "h-11 w-16 rounded-md border bg-white text-center font-mono text-base font-semibold text-[#0F172A] tabular-nums focus-visible:outline-none focus-visible:ring-2",
-                        qty > 0
-                          ? isSalesMode
-                            ? "border-[#0F766E] focus-visible:ring-[#0F766E]/25"
-                            : "border-[#B45309] focus-visible:ring-[#B45309]/25"
-                          : "border-[#CBD5E1] focus-visible:ring-[#0F172A]/20"
+                  {isBlockedForSales ? (
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                      <span className="inline-flex h-8 items-center rounded border border-[#FECDD3] bg-[#FFF1F2] px-2.5 text-[11px] font-semibold text-[#BE123C]">
+                        Stok habis
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => requestOutOfStockProduct(product)}
+                        className="pressable inline-flex h-10 items-center justify-center rounded-md border border-[#B45309] bg-[#FFFBEB] px-3 text-xs font-semibold text-[#B45309] hover:bg-[#FEF3C7] cursor-pointer whitespace-nowrap"
+                      >
+                        Ajukan Permintaan Barang
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setProductQty(product.id, qty - 1)}
+                          disabled={qty === 0}
+                          aria-label={`Kurangi QTY ${product.nama_produk}`}
+                          className="pressable inline-flex h-11 w-11 items-center justify-center rounded-md border border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F1F5F9] disabled:opacity-40 cursor-pointer"
+                        >
+                          <Minus className="h-4 w-4" strokeWidth={1.75} />
+                        </button>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={isSalesMode ? stock : 999999}
+                          value={qty === 0 ? "" : qty}
+                          placeholder="0"
+                          aria-label={`QTY ${product.nama_produk}`}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            if (raw === "") {
+                              setProductQty(product.id, 0);
+                            } else {
+                              setProductQty(product.id, parseInt(raw, 10));
+                            }
+                          }}
+                          className={cn(
+                            "h-11 w-16 rounded-md border bg-white text-center font-mono text-base font-semibold text-[#0F172A] tabular-nums focus-visible:outline-none focus-visible:ring-2",
+                            qty > 0
+                              ? isSalesMode
+                                ? "border-[#0F766E] focus-visible:ring-[#0F766E]/25"
+                                : "border-[#B45309] focus-visible:ring-[#B45309]/25"
+                              : "border-[#CBD5E1] focus-visible:ring-[#0F172A]/20"
+                          )}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setProductQty(product.id, qty + 1)}
+                          disabled={isAtStockCap}
+                          aria-label={`Tambah QTY ${product.nama_produk}`}
+                          className={cn(
+                            "pressable inline-flex h-11 w-11 items-center justify-center rounded-md border text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
+                            isSalesMode
+                              ? "border-[#0F766E] bg-[#0F766E] hover:bg-[#115E59]"
+                              : "border-[#B45309] bg-[#B45309] hover:bg-[#92400E]"
+                          )}
+                        >
+                          <Plus className="h-4 w-4" strokeWidth={1.75} />
+                        </button>
+                      </div>
+                      {isAtStockCap && (
+                        <p className="text-[11px] font-medium text-[#B45309] tabular-nums">
+                          Maks. sesuai stok ({formatNumber(stock)})
+                        </p>
                       )}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setProductQty(product.id, qty + 1)}
-                      aria-label={`Tambah QTY ${product.nama_produk}`}
-                      className={cn(
-                        "pressable inline-flex h-11 w-11 items-center justify-center rounded-md border text-white cursor-pointer",
-                        isSalesMode
-                          ? "border-[#0F766E] bg-[#0F766E] hover:bg-[#115E59]"
-                          : "border-[#B45309] bg-[#B45309] hover:bg-[#92400E]"
-                      )}
-                    >
-                      <Plus className="h-4 w-4" strokeWidth={1.75} />
-                    </button>
-                  </div>
+                    </div>
+                  )}
                 </li>
               );
             })}

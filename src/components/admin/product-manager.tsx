@@ -442,7 +442,42 @@ export function ProductManager({
         if (pendingDeleteOldKey && pendingDeleteOldKey !== payload.image_key) {
           await deleteObjectQuietly(pendingDeleteOldKey);
         }
-        setFeedback({ kind: "success", text: "Produk berhasil diperbarui." });
+
+        let syncNote = "";
+        const previousStock = Number(before?.stok ?? 0);
+        if (payload.stok > 0 && payload.stok > previousStock) {
+          try {
+            const syncRes = await fetch("/api/admin/products/sync-requests", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                productId: form.id,
+                previousStock,
+                newStock: payload.stok,
+              }),
+            });
+            if (syncRes.ok) {
+              const syncJson = (await syncRes.json()) as {
+                autoCompletedCount?: number;
+                pendingCount?: number;
+              };
+              const completed = syncJson.autoCompletedCount ?? 0;
+              const remaining = syncJson.pendingCount ?? 0;
+              if (completed > 0) {
+                syncNote = ` ${completed} permintaan barang otomatis ditandai Selesai Diperbarui.`;
+              } else if (remaining > 0) {
+                syncNote = ` Masih ada ${remaining} permintaan barang yang menunggu produk lain di Transaksi Live.`;
+              }
+            }
+          } catch {
+            // Non-blocking: produk tetap tersimpan meski sinkron status gagal
+          }
+        }
+
+        setFeedback({
+          kind: "success",
+          text: `Produk berhasil diperbarui.${syncNote}`,
+        });
       } else {
         const { data: created, error } = await supabase
           .from("products")

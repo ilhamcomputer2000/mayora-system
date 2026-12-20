@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  CheckCircle2,
+  Clock,
   Download,
   ExternalLink,
   Eye,
@@ -17,6 +19,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { formatDateID, formatDateTimeWIB, getTodayWIB } from "@/lib/date";
 import { cn, formatNumber, normalizeSearch } from "@/lib/utils";
+import type { RequestFulfillmentInfo } from "@/lib/request-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -53,13 +56,18 @@ function wasEditedByAdmin(trx: Pick<TransactionWithItems, "created_at" | "update
 
 export function AdminDashboard({
   initialTransactions,
+  initialFulfillmentMap = {},
   products,
 }: {
   initialTransactions: TransactionWithItems[];
+  initialFulfillmentMap?: Record<string, RequestFulfillmentInfo>;
   products: Pick<Product, "id" | "sku_baru" | "sku_lama" | "nama_produk">[];
 }) {
   const [transactions, setTransactions] =
     useState<TransactionWithItems[]>(initialTransactions);
+  const [fulfillmentMap, setFulfillmentMap] = useState<
+    Record<string, RequestFulfillmentInfo>
+  >(initialFulfillmentMap);
   const [realtimeState, setRealtimeState] =
     useState<RealtimeState>("connecting");
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -90,6 +98,11 @@ export function AdminDashboard({
   const [deleteTrx, setDeleteTrx] = useState<TransactionWithItems | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  const [fulfillTrx, setFulfillTrx] = useState<TransactionWithItems | null>(null);
+  const [fulfillAddStock, setFulfillAddStock] = useState(true);
+  const [fulfillNote, setFulfillNote] = useState("");
+  const [fulfilling, setFulfilling] = useState(false);
+
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fetchLatestTransactions = useCallback(async (showSpinner = false) => {
@@ -110,7 +123,56 @@ export function AdminDashboard({
         return;
       }
       if (data) {
-        setTransactions(data as TransactionWithItems[]);
+        const nextTrxs = data as TransactionWithItems[];
+        setTransactions(nextTrxs);
+
+        const reqIds = nextTrxs
+          .filter((t) => t.type === "permintaan_barang")
+          .map((t) => t.id);
+
+        if (reqIds.length > 0) {
+          const { data: logs } = await supabase
+            .from("audit_logs")
+            .select("entity_id, after_data, created_at")
+            .eq("action", "FULFILL_REQUEST")
+            .eq("entity_type", "transactions")
+            .in("entity_id", reqIds.slice(0, 200))
+            .order("created_at", { ascending: false });
+
+          if (logs) {
+            const nextMap: Record<string, RequestFulfillmentInfo> = {};
+            for (const row of logs) {
+              if (nextMap[row.entity_id]) continue;
+              const after =
+                row.after_data &&
+                typeof row.after_data === "object" &&
+                !Array.isArray(row.after_data)
+                  ? (row.after_data as Record<string, unknown>)
+                  : null;
+              const rawMode =
+                typeof after?.mode === "string" ? after.mode : null;
+              nextMap[row.entity_id] = {
+                status: "selesai",
+                fulfilled_at: row.created_at,
+                fulfilled_by_name:
+                  typeof after?.fulfilled_by_name === "string"
+                    ? after.fulfilled_by_name
+                    : null,
+                fulfill_note:
+                  typeof after?.note === "string" ? after.note : null,
+                fulfill_mode:
+                  rawMode === "add_stock" ||
+                  rawMode === "mark_only" ||
+                  rawMode === "manual_stock_update"
+                    ? rawMode
+                    : null,
+              };
+            }
+            setFulfillmentMap(nextMap);
+          }
+        } else {
+          setFulfillmentMap({});
+        }
       }
     } finally {
       if (showSpinner) setIsRefreshing(false);
@@ -320,6 +382,61 @@ export function AdminDashboard({
       setFeedback({ kind: "error", text: "Koneksi gagal saat menyimpan perubahan." });
     } finally {
       setSavingEdit(false);
+    }
+  }
+
+  async function handleConfirmFulfill() {
+    if (!fulfillTrx || fulfilling) return;
+    setFulfilling(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/transactions/${fulfillTrx.id}/fulfill`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          addStock: fulfillAddStock,
+          note: fulfillNote.trim() || null,
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        fulfillment?: RequestFulfillmentInfo;
+        updatedProducts?: Array<{ sku_baru: string; new_stock: number }>;
+      };
+      if (!res.ok) {
+        setFeedback({
+          kind: "error",
+          text: json.error ?? "Gagal menyelesaikan permintaan barang.",
+        });
+        return;
+      }
+
+      const targetId = fulfillTrx.id;
+      const salesName = fulfillTrx.sales_name_snapshot;
+      if (json.fulfillment) {
+        setFulfillmentMap((prev) => ({
+          ...prev,
+          [targetId]: json.fulfillment!,
+        }));
+      }
+      setFulfillTrx(null);
+      setFulfillNote("");
+      const stockInfo =
+        fulfillAddStock && (json.updatedProducts?.length ?? 0) > 0
+          ? ` Stok ${json.updatedProducts!.length} produk berhasil ditambahkan.`
+          : "";
+      setFeedback({
+        kind: "success",
+        text: `Permintaan barang milik ${salesName} ditandai Selesai Diperbarui.${stockInfo}`,
+      });
+      await fetchLatestTransactions(false);
+    } catch {
+      setFeedback({
+        kind: "error",
+        text: "Koneksi gagal saat memperbarui status permintaan.",
+      });
+    } finally {
+      setFulfilling(false);
     }
   }
 
@@ -620,9 +737,23 @@ export function AdminDashboard({
                           </p>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
-                          <Badge variant={isSales ? "sales" : "request"}>
-                            {isSales ? "Penjualan" : "Permintaan"}
-                          </Badge>
+                          <div className="flex flex-col items-start gap-1">
+                            <Badge variant={isSales ? "sales" : "request"}>
+                              {isSales ? "Penjualan" : "Permintaan"}
+                            </Badge>
+                            {!isSales &&
+                              (fulfillmentMap[trx.id]?.status === "selesai" ? (
+                                <Badge variant="success" className="gap-1 text-[10px]">
+                                  <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
+                                  Selesai Diperbarui
+                                </Badge>
+                              ) : (
+                                <Badge variant="request" className="gap-1 text-[10px]">
+                                  <Clock className="h-3 w-3" strokeWidth={1.75} />
+                                  Menunggu Update
+                                </Badge>
+                              ))}
+                          </div>
                         </td>
                         <td className="px-4 py-3 font-medium text-[#0F172A]">
                           {trx.sales_name_snapshot}
@@ -647,6 +778,22 @@ export function AdminDashboard({
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center justify-end gap-1">
+                            {!isSales &&
+                              fulfillmentMap[trx.id]?.status !== "selesai" && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-8 border-[#BBF7D0] bg-[#F0FDF4] text-xs text-[#15803D] hover:bg-[#DCFCE7]"
+                                  onClick={() => {
+                                    setFulfillAddStock(true);
+                                    setFulfillNote("");
+                                    setFulfillTrx(trx);
+                                  }}
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                  Selesaikan
+                                </Button>
+                              )}
                             <Button
                               variant="ghost"
                               size="sm"
@@ -691,9 +838,23 @@ export function AdminDashboard({
                   <li key={trx.id} className="space-y-2.5 px-3.5 py-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="space-y-1">
-                        <Badge variant={isSales ? "sales" : "request"}>
-                          {isSales ? "Penjualan" : "Permintaan Barang"}
-                        </Badge>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant={isSales ? "sales" : "request"}>
+                            {isSales ? "Penjualan" : "Permintaan Barang"}
+                          </Badge>
+                          {!isSales &&
+                            (fulfillmentMap[trx.id]?.status === "selesai" ? (
+                              <Badge variant="success" className="gap-1 text-[10px]">
+                                <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
+                                Selesai Diperbarui
+                              </Badge>
+                            ) : (
+                              <Badge variant="request" className="gap-1 text-[10px]">
+                                <Clock className="h-3 w-3" strokeWidth={1.75} />
+                                Menunggu Update
+                              </Badge>
+                            ))}
+                        </div>
                         <p className="text-sm font-semibold text-[#0F172A]">
                           {trx.sales_name_snapshot}
                         </p>
@@ -759,12 +920,24 @@ export function AdminDashboard({
           {detailTrx && (
             <>
               <DialogHeader>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Badge variant={detailTrx.type === "penjualan" ? "sales" : "request"}>
                     {detailTrx.type === "penjualan"
                       ? "Penjualan"
                       : "Permintaan Barang"}
                   </Badge>
+                  {detailTrx.type === "permintaan_barang" &&
+                    (fulfillmentMap[detailTrx.id]?.status === "selesai" ? (
+                      <Badge variant="success" className="gap-1">
+                        <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
+                        Selesai Diperbarui
+                      </Badge>
+                    ) : (
+                      <Badge variant="request" className="gap-1">
+                        <Clock className="h-3 w-3" strokeWidth={1.75} />
+                        Menunggu Update Admin
+                      </Badge>
+                    ))}
                 </div>
                 <DialogTitle>{detailTrx.sales_name_snapshot}</DialogTitle>
                 <DialogDescription className="tabular-nums">
@@ -826,6 +999,141 @@ export function AdminDashboard({
                     Buka Foto Bukti
                   </a>
                 )}
+                {detailTrx.type === "permintaan_barang" &&
+                  fulfillmentMap[detailTrx.id]?.status === "selesai" && (
+                    <div className="rounded-md border border-[#BBF7D0] bg-[#F0FDF4] p-3 text-xs text-[#15803D]">
+                      <p className="font-semibold">
+                        Barang sudah selesai diperbarui
+                      </p>
+                      {fulfillmentMap[detailTrx.id]?.fulfill_note && (
+                        <p className="mt-0.5 text-[#166534]">
+                          Catatan: {fulfillmentMap[detailTrx.id]?.fulfill_note}
+                        </p>
+                      )}
+                      {fulfillmentMap[detailTrx.id]?.fulfilled_at && (
+                        <p className="mt-0.5 text-[11px] tabular-nums text-[#166534]/90">
+                          {formatDateTimeWIB(
+                            fulfillmentMap[detailTrx.id]!.fulfilled_at!
+                          )}
+                          {fulfillmentMap[detailTrx.id]?.fulfilled_by_name
+                            ? ` · oleh ${fulfillmentMap[detailTrx.id]!.fulfilled_by_name}`
+                            : ""}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                {detailTrx.type === "permintaan_barang" &&
+                  fulfillmentMap[detailTrx.id]?.status !== "selesai" && (
+                    <div className="flex justify-end border-t border-[#E2E8F0] pt-3">
+                      <Button
+                        variant="sales"
+                        size="sm"
+                        onClick={() => {
+                          const target = detailTrx;
+                          setDetailTrx(null);
+                          setFulfillAddStock(true);
+                          setFulfillNote("");
+                          setFulfillTrx(target);
+                        }}
+                      >
+                        <CheckCircle2 className="h-4 w-4" strokeWidth={1.75} />
+                        Update Stok &amp; Selesaikan Permintaan
+                      </Button>
+                    </div>
+                  )}
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog Selesaikan Permintaan Barang */}
+      <Dialog
+        open={Boolean(fulfillTrx)}
+        onOpenChange={(o) => {
+          if (!o && !fulfilling) setFulfillTrx(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          {fulfillTrx && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Selesaikan Permintaan Barang</DialogTitle>
+                <DialogDescription>
+                  Permintaan milik <strong>{fulfillTrx.sales_name_snapshot}</strong>{" "}
+                  ({fulfillTrx.transaction_items.length} SKU). Setelah dikonfirmasi,
+                  status pada halaman Sales akan berubah menjadi{" "}
+                  <strong>Selesai Diperbarui</strong>.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-3">
+                <div className="space-y-2 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs">
+                  <label className="flex cursor-pointer items-start gap-2 text-[#0F172A]">
+                    <input
+                      type="radio"
+                      name="fulfill-mode"
+                      checked={fulfillAddStock}
+                      onChange={() => setFulfillAddStock(true)}
+                      className="mt-0.5 accent-[#0F766E]"
+                    />
+                    <span>
+                      <strong>Tambah stok otomatis &amp; selesaikan</strong>
+                      <span className="block text-[#475569]">
+                        QTY pada tiap item permintaan otomatis ditambahkan ke stok Master Produk.
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-2 text-[#0F172A]">
+                    <input
+                      type="radio"
+                      name="fulfill-mode"
+                      checked={!fulfillAddStock}
+                      onChange={() => setFulfillAddStock(false)}
+                      className="mt-0.5 accent-[#0F766E]"
+                    />
+                    <span>
+                      <strong>Tandai selesai saja</strong>
+                      <span className="block text-[#475569]">
+                        Gunakan jika stok sudah Anda perbarui manual di Master Produk.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[#475569]">
+                    Catatan untuk Sales (opsional)
+                  </label>
+                  <Textarea
+                    value={fulfillNote}
+                    onChange={(e) => setFulfillNote(e.target.value)}
+                    maxLength={300}
+                    placeholder="Contoh: Stok sudah ditambah, silakan lanjut input penjualan."
+                    className="min-h-[68px]"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => setFulfillTrx(null)}
+                    disabled={fulfilling}
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    variant="sales"
+                    onClick={() => void handleConfirmFulfill()}
+                    disabled={fulfilling}
+                  >
+                    {fulfilling && (
+                      <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+                    )}
+                    Tandai Selesai Diperbarui
+                  </Button>
+                </div>
               </div>
             </>
           )}

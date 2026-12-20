@@ -115,6 +115,17 @@ export const bulkDeleteProductsSchema = z.object({
     .max(500, "Maksimal 500 produk dapat dihapus sekaligus"),
 });
 
+export const fulfillRequestSchema = z.object({
+  addStock: z.boolean().default(true),
+  note: z.string().max(300, "Catatan maksimal 300 karakter").nullable().optional(),
+});
+
+export const syncStockRequestsSchema = z.object({
+  productId: z.string().uuid("ID produk tidak valid"),
+  previousStock: z.number().int().min(0),
+  newStock: z.number().int().min(0),
+});
+
 export const createUserSchema = z.object({
   email: z.string().trim().email("Format email tidak valid"),
   password: z
