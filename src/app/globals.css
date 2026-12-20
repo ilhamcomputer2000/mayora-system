@@ -215,8 +215,32 @@ html.dark .bg-white {
   background-color: #111827;
 }
 
+@media (min-width: 640px) {
+  html.dark .sm\:bg-white {
+    background-color: #111827;
+  }
+}
+
+@media (min-width: 1024px) {
+  html.dark .lg\:bg-white {
+    background-color: #111827;
+  }
+}
+
 html.dark .bg-white\/80 {
   background-color: #1e293b;
+}
+
+html.dark .focus-visible\:bg-white:focus-visible {
+  background-color: #111827;
+}
+
+html.dark .disabled\:bg-\[\#F1F5F9\]:disabled {
+  background-color: #1e293b;
+}
+
+html.dark .disabled\:text-\[\#475569\]:disabled {
+  color: #94a3b8;
 }
 
 html.dark .bg-\[\#F8FAFC\] {
@@ -294,7 +318,9 @@ html.dark .hover\:bg-\[\#E2E8F0\]:hover {
 }
 
 html.dark .hover\:bg-\[\#F0FDFA\]:hover,
-html.dark .hover\:bg-\[\#CCFBF1\]:hover {
+html.dark .hover\:bg-\[\#F0FDFA\]\/50:hover,
+html.dark .hover\:bg-\[\#CCFBF1\]:hover,
+html.dark .hover\:bg-\[\#CCFBF1\]\/60:hover {
   background-color: rgba(15, 118, 110, 0.28);
 }
 
@@ -329,10 +355,28 @@ html.dark .file\:text-\[\#0F172A\]::file-selector-button {
   color: #f1f5f9;
 }
 
+html.dark .file\:border-\[\#E2E8F0\]::file-selector-button {
+  border-color: #243044;
+}
+
 /* Border & divide colors */
 html.dark .border-\[\#E2E8F0\],
 html.dark .divide-\[\#E2E8F0\] > :not(:last-child) {
   border-color: #243044;
+}
+
+@media (min-width: 1024px) {
+  html.dark .lg\:border-\[\#E2E8F0\] {
+    border-color: #243044;
+  }
+}
+
+html.dark .focus-visible\:border-\[\#0F172A\]:focus-visible {
+  border-color: #cbd5e1;
+}
+
+html.dark .focus-visible\:border-\[\#0F766E\]:focus-visible {
+  border-color: #2dd4bf;
 }
 
 html.dark .border-\[\#CBD5E1\] {
