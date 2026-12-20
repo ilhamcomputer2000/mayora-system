@@ -6,6 +6,13 @@ export type BrowserNotifPermission =
   | "default"
   | "unsupported";
 
+export interface BrowserNotificationAction {
+  action: string;
+  title: string;
+  type?: "button" | "text";
+  placeholder?: string;
+}
+
 export interface ShowBrowserNotificationOptions {
   title: string;
   body: string;
@@ -13,6 +20,8 @@ export interface ShowBrowserNotificationOptions {
   url?: string;
   requireInteraction?: boolean;
   vibrate?: number[];
+  actions?: BrowserNotificationAction[];
+  data?: Record<string, unknown>;
 }
 
 export interface ShowBrowserNotificationResult {
@@ -41,7 +50,8 @@ export function registerNotificationSW(): Promise<ServiceWorkerRegistration | nu
       .register("/sw.js", { scope: "/" })
       .then(async (reg) => {
         try {
-          // Tunggu SW siap maksimal 2 detik agar tidak pernah menggantung
+          // Minta browser mengecek versi terbaru sw.js saat ada pembaruan
+          void reg.update().catch(() => {});
           await Promise.race([
             navigator.serviceWorker.ready,
             new Promise((resolve) => window.setTimeout(resolve, 2000)),
@@ -52,7 +62,6 @@ export function registerNotificationSW(): Promise<ServiceWorkerRegistration | nu
         return reg;
       })
       .catch(() => {
-        // Jangan cache kegagalan selamanya agar bisa dicoba ulang
         swRegistrationPromise = null;
         return null;
       });
@@ -99,15 +108,16 @@ export async function showBrowserNotification(
 
   let swError: string | null = null;
 
-  // Utamakan Service Worker showNotification (wajib untuk Android Chrome & stabil di Windows Action Center)
+  // Utamakan Service Worker showNotification (wajib untuk tombol inline reply, Android Chrome & Windows Action Center)
   try {
     const reg = await registerNotificationSW();
     if (reg && typeof reg.showNotification === "function") {
       // CATATAN SPEC WEB: JANGAN set `silent: true` bersamaan dengan `vibrate` atau `renotify: true`
-      // karena akan melempar TypeError di Chrome/Edge/Android!
+      // karena akan melempar TypeError di Chrome/Edge/Android.
       const notifOptions: NotificationOptions & {
         renotify?: boolean;
         vibrate?: number[];
+        actions?: BrowserNotificationAction[];
       } = {
         body: options.body,
         icon: DEFAULT_ICON,
@@ -116,8 +126,11 @@ export async function showBrowserNotification(
         renotify: Boolean(options.tag),
         requireInteraction: Boolean(options.requireInteraction),
         silent: false,
-        data: { url: targetUrl },
+        data: { ...(options.data ?? {}), url: targetUrl },
         ...(options.vibrate ? { vibrate: options.vibrate } : {}),
+        ...(options.actions && options.actions.length > 0
+          ? { actions: options.actions }
+          : {}),
       };
       await reg.showNotification(options.title, notifOptions);
       return { ok: true, via: "sw" };
@@ -126,7 +139,7 @@ export async function showBrowserNotification(
     swError = err instanceof Error ? err.message : String(err);
   }
 
-  // Fallback desktop (Chrome/Edge/Firefox Windows/macOS) jika SW belum tersedia
+  // Fallback desktop jika SW belum tersedia (tanpa actions karena Window Notification API tidak mendukung actions)
   try {
     const notif = new Notification(options.title, {
       body: options.body,

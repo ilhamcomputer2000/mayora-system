@@ -719,10 +719,20 @@ export function ChatWorkspace() {
                   if (notifPermission === "granted") {
                     void showBrowserNotification({
                       title: "Tes Pesan Baru",
-                      body: "Notifikasi pesan masuk muncul seperti ini di perangkat Anda.",
+                      body: "Coba ketik balasan langsung dari kotak di bawah ini.",
                       tag: "test-message-notif",
                       url: isAdmin ? "/admin/chat" : "/chat",
                       vibrate: [100],
+                      actions: [
+                        {
+                          action: "reply",
+                          title: "Balas",
+                          type: "text",
+                          placeholder: "Tulis balasan cepat...",
+                        },
+                        { action: "open", title: "Buka Chat", type: "button" },
+                      ],
+                      data: { isTest: true },
                     }).then((res) => {
                       if (!res.ok) {
                         setChatError(
@@ -758,6 +768,11 @@ export function ChatWorkspace() {
                       url: isAdmin ? "/admin/chat" : "/chat",
                       requireInteraction: true,
                       vibrate: [380, 140, 380],
+                      actions: [
+                        { action: "accept-call", title: "Terima", type: "button" },
+                        { action: "reject-call", title: "Tolak", type: "button" },
+                      ],
+                      data: { isTest: true },
                     }).then((res) => {
                       if (!res.ok) {
                         setChatError(

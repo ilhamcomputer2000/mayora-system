@@ -1142,6 +1142,35 @@ export function MessengerProvider({
     };
   }, [profile.id]);
 
+  // Global listener untuk aksi cepat Terima / Tolak panggilan dari notifikasi OS (Service Worker)
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+      return;
+    }
+    const onSwMessage = (event: MessageEvent) => {
+      const payload = event.data as
+        | { type?: string; action?: string; callId?: string | null }
+        | undefined;
+      if (!payload || payload.type !== "CALL_ACTION") return;
+      if (
+        payload.callId &&
+        activeCallRef.current?.callId &&
+        activeCallRef.current.callId !== payload.callId
+      ) {
+        return;
+      }
+      if (payload.action === "accept-call") {
+        void acceptCall();
+      } else if (payload.action === "reject-call") {
+        void rejectCall();
+      }
+    };
+    navigator.serviceWorker.addEventListener("message", onSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener("message", onSwMessage);
+    };
+  }, [acceptCall, rejectCall]);
+
   // Global Presence, Incoming Call Inbox & Chat Realtime Listener
   useEffect(() => {
     const supabase = supabaseRef.current;
@@ -1207,11 +1236,16 @@ export function MessengerProvider({
         callSounds.start("ringtone");
         void showBrowserNotification({
           title: `Panggilan Masuk · ${incoming.peerName}`,
-          body: `${incoming.peerRole === "admin" ? "Admin" : "Sales"} sedang menelepon Anda. Klik untuk menjawab.`,
+          body: `${incoming.peerRole === "admin" ? "Admin" : "Sales"} sedang menelepon Anda.`,
           tag: `call-${incoming.callId}`,
           url: profile.role === "admin" ? "/admin/chat" : "/chat",
           requireInteraction: true,
           vibrate: [380, 140, 380],
+          actions: [
+            { action: "accept-call", title: "Terima", type: "button" },
+            { action: "reject-call", title: "Tolak", type: "button" },
+          ],
+          data: { callId: incoming.callId },
         });
       })
       .on("broadcast", { event: "call-cancel" }, ({ payload }) => {
@@ -1278,6 +1312,21 @@ export function MessengerProvider({
                   tag: `chat-group-${row.id}`,
                   url: chatUrl,
                   vibrate: [100],
+                  actions: [
+                    {
+                      action: "reply",
+                      title: "Balas",
+                      type: "text",
+                      placeholder: "Tulis balasan ke grup...",
+                    },
+                    { action: "open", title: "Buka Chat", type: "button" },
+                  ],
+                  data: {
+                    roomType: "group",
+                    recipientId: null,
+                    replyToId: row.id,
+                    targetName: "Grup Semua Tim",
+                  },
                 });
               }
             } else if (row.recipient_id === profile.id) {
@@ -1299,6 +1348,21 @@ export function MessengerProvider({
                   tag: `chat-dm-${row.sender_id}`,
                   url: chatUrl,
                   vibrate: [100],
+                  actions: [
+                    {
+                      action: "reply",
+                      title: "Balas",
+                      type: "text",
+                      placeholder: `Balas ${senderName}...`,
+                    },
+                    { action: "open", title: "Buka Chat", type: "button" },
+                  ],
+                  data: {
+                    roomType: "direct",
+                    recipientId: row.sender_id,
+                    replyToId: row.id,
+                    targetName: senderName,
+                  },
                 });
               }
             }
