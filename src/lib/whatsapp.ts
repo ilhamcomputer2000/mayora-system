@@ -72,6 +72,17 @@ export function buildWhatsAppReportMessage(payload: WhatsAppReportPayload): stri
   return lines.join("\n");
 }
 
-export function buildWhatsAppShareUrl(message: string): string {
-  return `https://wa.me/?text=${encodeURIComponent(message)}`;
+export const ADMIN_WHATSAPP_NUMBER = (
+  process.env.NEXT_PUBLIC_ADMIN_WHATSAPP || "6283109996774"
+).replace(/\D/g, "");
+
+export const ADMIN_WHATSAPP_DISPLAY = "+62 831-0999-6774";
+
+export function buildWhatsAppShareUrl(
+  message: string,
+  phone: string = ADMIN_WHATSAPP_NUMBER
+): string {
+  const digits = phone.replace(/\D/g, "");
+  const base = digits ? `https://wa.me/${digits}` : "https://wa.me/";
+  return `${base}?text=${encodeURIComponent(message)}`;
 }

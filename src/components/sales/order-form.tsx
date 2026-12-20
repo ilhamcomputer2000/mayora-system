@@ -23,6 +23,7 @@ import { compressImageForUpload, formatFileSize } from "@/lib/image-compress";
 import { addDaysWIB, formatTimeWIB, getTodayWIB } from "@/lib/date";
 import { cn, formatNumber, formatRupiah, normalizeSearch } from "@/lib/utils";
 import {
+  ADMIN_WHATSAPP_DISPLAY,
   buildWhatsAppReportMessage,
   buildWhatsAppShareUrl,
 } from "@/lib/whatsapp";
@@ -1436,9 +1437,14 @@ export function OrderForm({
 
               <div className="space-y-3">
                 <div className="space-y-1">
-                  <p className="text-xs font-medium text-[#475569]">
-                    Pratinjau Pesan WhatsApp
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                    <p className="font-medium text-[#475569]">
+                      Pratinjau Pesan WhatsApp
+                    </p>
+                    <p className="font-mono text-[11px] text-[#15803D] tabular-nums">
+                      Tujuan Admin: {ADMIN_WHATSAPP_DISPLAY}
+                    </p>
+                  </div>
                   <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 font-sans text-xs leading-relaxed text-[#0F172A]">
                     {lastSubmitted.waMessage}
                   </pre>

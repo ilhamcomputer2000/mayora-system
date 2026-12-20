@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   ExternalLink,
   FileText,
   Lock,
@@ -21,6 +23,7 @@ import {
 } from "@/lib/date";
 import { cn, formatNumber, formatRupiah } from "@/lib/utils";
 import {
+  ADMIN_WHATSAPP_DISPLAY,
   buildWhatsAppReportMessage,
   buildWhatsAppShareUrl,
 } from "@/lib/whatsapp";
@@ -55,6 +58,21 @@ export function SalesHistoryList({
   const [expandedId, setExpandedId] = useState<string | null>(
     transactions[0]?.id ?? null
   );
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyErrorId, setCopyErrorId] = useState<string | null>(null);
+
+  async function handleCopyWaText(trxId: string, message: string) {
+    setCopyErrorId(null);
+    try {
+      await navigator.clipboard.writeText(message);
+      setCopiedId(trxId);
+      setTimeout(() => {
+        setCopiedId((prev) => (prev === trxId ? null : prev));
+      }, 2000);
+    } catch {
+      setCopyErrorId(trxId);
+    }
+  }
 
   const todayWib = useMemo(() => getTodayWIB(), []);
   const weekStartWib = useMemo(() => addDaysWIB(todayWib, -6), [todayWib]);
@@ -493,42 +511,79 @@ export function SalesHistoryList({
                       </p>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-3 pt-1">
-                      <a
-                        href={buildWhatsAppShareUrl(
-                          buildWhatsAppReportMessage({
-                            type: trx.type,
-                            salesName: trx.sales_name_snapshot,
-                            trxDate: trx.trx_date,
-                            submittedTimeLabel: formatTimeWIB(trx.created_at),
-                            items: items.map((item) => ({
-                              sku_baru: item.sku_baru_snapshot,
-                              sku_lama: item.sku_lama_snapshot,
-                              nama_produk: item.nama_produk_snapshot,
-                              qty: item.qty,
-                              harga: productPriceMap[item.product_id] ?? 0,
-                            })),
-                            notes: trx.notes,
-                            hasAttachment: Boolean(trx.attachment_key),
-                          })
-                        )}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="pressable inline-flex h-8 items-center gap-1.5 rounded-md bg-[#15803D] px-3 text-xs font-medium text-white hover:bg-[#166534]"
-                      >
-                        <MessageCircle
-                          className="h-3.5 w-3.5"
-                          strokeWidth={1.75}
-                        />
-                        Kirim ke WhatsApp
-                      </a>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {(() => {
+                        const waMessage = buildWhatsAppReportMessage({
+                          type: trx.type,
+                          salesName: trx.sales_name_snapshot,
+                          trxDate: trx.trx_date,
+                          submittedTimeLabel: formatTimeWIB(trx.created_at),
+                          items: items.map((item) => ({
+                            sku_baru: item.sku_baru_snapshot,
+                            sku_lama: item.sku_lama_snapshot,
+                            nama_produk: item.nama_produk_snapshot,
+                            qty: item.qty,
+                            harga: productPriceMap[item.product_id] ?? 0,
+                          })),
+                          notes: trx.notes,
+                          hasAttachment: Boolean(trx.attachment_key),
+                        });
+                        const isCopied = copiedId === trx.id;
+                        return (
+                          <>
+                            <a
+                              href={buildWhatsAppShareUrl(waMessage)}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={`Kirim ke WA Admin ${ADMIN_WHATSAPP_DISPLAY}`}
+                              className="pressable inline-flex h-8 items-center gap-1.5 rounded-md bg-[#15803D] px-3 text-xs font-medium text-white hover:bg-[#166534]"
+                            >
+                              <MessageCircle
+                                className="h-3.5 w-3.5"
+                                strokeWidth={1.75}
+                              />
+                              Kirim ke WA Admin
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopyWaText(trx.id, waMessage)
+                              }
+                              className={cn(
+                                "pressable inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium cursor-pointer",
+                                isCopied
+                                  ? "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+                                  : "border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F1F5F9]"
+                              )}
+                            >
+                              {isCopied ? (
+                                <>
+                                  <Check
+                                    className="h-3.5 w-3.5"
+                                    strokeWidth={1.75}
+                                  />
+                                  Tersalin
+                                </>
+                              ) : (
+                                <>
+                                  <Copy
+                                    className="h-3.5 w-3.5"
+                                    strokeWidth={1.75}
+                                  />
+                                  Salin Teks
+                                </>
+                              )}
+                            </button>
+                          </>
+                        );
+                      })()}
 
                       {trx.attachment_key && (
                         <a
                           href={`/api/uploads/view?key=${encodeURIComponent(trx.attachment_key)}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F766E] hover:underline"
+                          className="ml-1 inline-flex items-center gap-1.5 text-xs font-medium text-[#0F766E] hover:underline"
                         >
                           <ExternalLink
                             className="h-3.5 w-3.5"
@@ -538,6 +593,11 @@ export function SalesHistoryList({
                         </a>
                       )}
                     </div>
+                    {copyErrorId === trx.id && (
+                      <p className="text-[11px] text-[#BE123C]">
+                        Browser tidak mengizinkan salin otomatis. Silakan tekan tombol Kirim ke WhatsApp atau salin manual.
+                      </p>
+                    )}
                   </div>
                 )}
               </article>
