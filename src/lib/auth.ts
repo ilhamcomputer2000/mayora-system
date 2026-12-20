@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient, isSupabaseServerConfigured } from "@/lib/supabase/server";
 import type { Profile } from "@/types/database";
@@ -9,7 +10,7 @@ export interface AuthContext {
   profile: Profile;
 }
 
-export async function getAuthContext(): Promise<AuthContext | null> {
+export const getAuthContext = cache(async (): Promise<AuthContext | null> => {
   if (!isSupabaseServerConfigured()) {
     return null;
   }
@@ -39,7 +40,7 @@ export async function getAuthContext(): Promise<AuthContext | null> {
     email: user.email ?? null,
     profile,
   };
-}
+});
 
 export async function requireActiveUser(): Promise<AuthContext> {
   const ctx = await getAuthContext();

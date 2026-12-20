@@ -40,7 +40,6 @@ export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const isLoginPage = pathname === "/login";
   const isApiRoute = pathname.startsWith("/api/");
-  const isAdminRoute = pathname.startsWith("/admin");
 
   if (isApiRoute) {
     return supabaseResponse;
@@ -53,7 +52,10 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  if (user && (isLoginPage || isAdminRoute)) {
+  // Untuk halaman /admin dan lainnya, validasi role & is_active sudah dijaga oleh
+  // requireAdmin()/requireActiveUser() yang di-cache per request di Server Component,
+  // sehingga middleware tidak perlu menduplikasi query ke tabel profiles.
+  if (user && isLoginPage) {
     const { data: profile } = await supabase
       .from("profiles")
       .select("role, is_active")
@@ -61,28 +63,13 @@ export async function updateSession(request: NextRequest) {
       .maybeSingle();
 
     if (!profile || !profile.is_active) {
-      if (!isLoginPage) {
-        const loginUrl = request.nextUrl.clone();
-        loginUrl.pathname = "/login";
-        loginUrl.searchParams.set("error", "inactive");
-        return NextResponse.redirect(loginUrl);
-      }
       return supabaseResponse;
     }
 
-    if (isLoginPage) {
-      const target = request.nextUrl.clone();
-      target.pathname = profile.role === "admin" ? "/admin" : "/";
-      target.search = "";
-      return NextResponse.redirect(target);
-    }
-
-    if (isAdminRoute && profile.role !== "admin") {
-      const target = request.nextUrl.clone();
-      target.pathname = "/";
-      target.search = "";
-      return NextResponse.redirect(target);
-    }
+    const target = request.nextUrl.clone();
+    target.pathname = profile.role === "admin" ? "/admin" : "/";
+    target.search = "";
+    return NextResponse.redirect(target);
   }
 
   return supabaseResponse;

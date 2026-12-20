@@ -35,7 +35,7 @@ import {
 } from "@/components/ui/table-pagination";
 import type { UserRole } from "@/types/database";
 
-interface AdminUserRow {
+export interface AdminUserRow {
   id: string;
   email: string | null;
   full_name: string;
@@ -65,10 +65,16 @@ interface ImportResponse {
 
 type UserFilterMode = "all" | "sales" | "admin" | "active" | "inactive";
 
-export function UserManager({ currentAdminId }: { currentAdminId: string }) {
+export function UserManager({
+  currentAdminId,
+  initialUsers,
+}: {
+  currentAdminId: string;
+  initialUsers?: AdminUserRow[];
+}) {
   const router = useRouter();
-  const [users, setUsers] = useState<AdminUserRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [users, setUsers] = useState<AdminUserRow[]>(initialUsers ?? []);
+  const [loading, setLoading] = useState(initialUsers === undefined);
   const [search, setSearch] = useState("");
   const [filterMode, setFilterMode] = useState<UserFilterMode>("all");
   const [page, setPage] = useState(1);
@@ -137,6 +143,7 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
   }, []);
 
   useEffect(() => {
+    if (initialUsers !== undefined) return;
     let active = true;
     async function init() {
       try {
@@ -162,7 +169,7 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialUsers]);
 
   async function handleCreateUser() {
     if (creating) return;
