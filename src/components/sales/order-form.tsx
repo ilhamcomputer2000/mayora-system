@@ -164,21 +164,32 @@ export function OrderForm({
     });
   }, [products, activeCategory, search, showOnlySelected, qtyMap]);
 
-  const { selectedSkuCount, totalQty, selectedItems } = useMemo(() => {
+  const productById = useMemo(
+    () => new Map(products.map((p) => [p.id, p])),
+    [products]
+  );
+
+  const { selectedSkuCount, totalQty, totalHarga, selectedItems } = useMemo(() => {
     const items: { product_id: string; qty: number }[] = [];
     let total = 0;
+    let hargaSum = 0;
     for (const [productId, qty] of Object.entries(qtyMap)) {
       if (qty > 0) {
         items.push({ product_id: productId, qty });
         total += qty;
+        const unitPrice = Number(productById.get(productId)?.harga ?? 0);
+        if (unitPrice > 0) {
+          hargaSum += unitPrice * qty;
+        }
       }
     }
     return {
       selectedSkuCount: items.length,
       totalQty: total,
+      totalHarga: Math.round(hargaSum * 100) / 100,
       selectedItems: items,
     };
-  }, [qtyMap]);
+  }, [qtyMap, productById]);
 
   function setProductQty(productId: string, nextValue: number) {
     const safe = Number.isFinite(nextValue)
@@ -347,7 +358,9 @@ export function OrderForm({
 
       const modeLabel = mode === "penjualan" ? "Penjualan" : "Permintaan Barang";
       setSuccessMsg(
-        `Laporan ${modeLabel} terkirim (${formatNumber(selectedSkuCount)} SKU, total ${formatNumber(totalQty)} QTY).`
+        `Laporan ${modeLabel} terkirim (${formatNumber(selectedSkuCount)} SKU, total ${formatNumber(totalQty)} QTY${
+          totalHarga > 0 ? `, total harga ${formatRupiah(totalHarga)}` : ""
+        }).`
       );
       setQtyMap({});
       setNotes("");
@@ -738,6 +751,16 @@ export function OrderForm({
                           </span>
                         )}
                       </div>
+                      {qty > 0 && Number(product.harga ?? 0) > 0 && (
+                        <p
+                          className={cn(
+                            "mt-1 font-mono text-[11px] font-semibold tabular-nums",
+                            isSalesMode ? "text-[#0F766E]" : "text-[#B45309]"
+                          )}
+                        >
+                          Subtotal: {formatRupiah(Number(product.harga ?? 0) * qty)}
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -915,6 +938,17 @@ export function OrderForm({
             <p className="truncate text-sm font-semibold text-[#0F172A] tabular-nums">
               {formatNumber(selectedSkuCount)} SKU dipilih · Total{" "}
               {formatNumber(totalQty)} QTY
+            </p>
+            <p className="truncate text-xs text-[#475569] tabular-nums">
+              Total Harga:{" "}
+              <span
+                className={cn(
+                  "font-mono font-semibold",
+                  isSalesMode ? "text-[#0F766E]" : "text-[#B45309]"
+                )}
+              >
+                {formatRupiah(totalHarga)}
+              </span>
             </p>
           </div>
           <Button
