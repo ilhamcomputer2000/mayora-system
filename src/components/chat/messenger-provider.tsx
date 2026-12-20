@@ -63,6 +63,7 @@ interface MessengerContextValue {
   contactsLoading: boolean;
   refreshContacts: () => Promise<void>;
   onlineUserIds: Set<string>;
+  lastSeenByUser: Record<string, string>;
   unreadTotal: number;
   unreadBySender: Record<string, number>;
   groupUnread: number;
@@ -161,6 +162,7 @@ export function MessengerProvider({
   const [contacts, setContacts] = useState<ChatContact[]>([]);
   const [contactsLoading, setContactsLoading] = useState(true);
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => new Set());
+  const [lastSeenByUser, setLastSeenByUser] = useState<Record<string, string>>({});
   const [unreadBySender, setUnreadBySender] = useState<Record<string, number>>({});
   const [groupUnread, setGroupUnread] = useState(0);
   const [schemaMissing, setSchemaMissing] = useState(false);
@@ -235,6 +237,18 @@ export function MessengerProvider({
       const json = (await res.json()) as { contacts?: ChatContact[] };
       if (Array.isArray(json.contacts)) {
         setContacts(json.contacts);
+        setLastSeenByUser((prev) => {
+          const next = { ...prev };
+          for (const c of json.contacts ?? []) {
+            if (!c.last_seen_at) continue;
+            const existingMs = next[c.id] ? new Date(next[c.id]).getTime() : 0;
+            const incomingMs = new Date(c.last_seen_at).getTime();
+            if (!Number.isNaN(incomingMs) && incomingMs > existingMs) {
+              next[c.id] = c.last_seen_at;
+            }
+          }
+          return next;
+        });
       }
     } finally {
       setContactsLoading(false);
@@ -1009,6 +1023,46 @@ export function MessengerProvider({
     return () => window.clearTimeout(t);
   }, [refreshContacts, refreshUnreadCounts]);
 
+  // Catat heartbeat last_seen_at (awal, tiap 2 menit saat aktif, dan saat tab disembunyikan/ditutup)
+  useEffect(() => {
+    const pingPresence = (keepalive = false) => {
+      void fetch("/api/chat/presence", {
+        method: "POST",
+        cache: "no-store",
+        keepalive,
+      }).catch(() => {});
+    };
+
+    const initialTimer = window.setTimeout(() => {
+      pingPresence(false);
+    }, 250);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        pingPresence(false);
+      }
+    }, 120_000);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        pingPresence(true);
+      } else {
+        pingPresence(false);
+      }
+    };
+    const onPageHide = () => pingPresence(true);
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", onPageHide);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }, [profile.id]);
+
   // Global Presence, Incoming Call Inbox & Chat Realtime Listener
   useEffect(() => {
     const supabase = supabaseRef.current;
@@ -1021,6 +1075,14 @@ export function MessengerProvider({
       .on("presence", { event: "sync" }, () => {
         const state = presenceChannel.presenceState();
         setOnlineUserIds(new Set(Object.keys(state)));
+      })
+      .on("presence", { event: "leave" }, ({ key }) => {
+        if (!key || key === profile.id) return;
+        const leftAtIso = new Date().toISOString();
+        setLastSeenByUser((prev) => ({
+          ...prev,
+          [key]: leftAtIso,
+        }));
       })
       .subscribe(async (status) => {
         if (status === "SUBSCRIBED") {
@@ -1092,6 +1154,12 @@ export function MessengerProvider({
           }
 
           if (evt === "INSERT" && row.sender_id !== profile.id && !row.is_deleted) {
+            if (row.created_at) {
+              setLastSeenByUser((prev) => ({
+                ...prev,
+                [row.sender_id]: row.created_at,
+              }));
+            }
             const onChatPage =
               typeof window !== "undefined" &&
               (window.location.pathname === "/chat" ||
@@ -1154,6 +1222,7 @@ export function MessengerProvider({
       contactsLoading,
       refreshContacts,
       onlineUserIds,
+      lastSeenByUser,
       unreadTotal,
       unreadBySender,
       groupUnread,
@@ -1184,6 +1253,7 @@ export function MessengerProvider({
       contactsLoading,
       refreshContacts,
       onlineUserIds,
+      lastSeenByUser,
       unreadTotal,
       unreadBySender,
       groupUnread,

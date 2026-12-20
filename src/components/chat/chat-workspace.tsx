@@ -22,7 +22,13 @@ import {
   isMissingChatTableError,
   useMessenger,
 } from "@/components/chat/messenger-provider";
-import { formatDateID, formatTimeWIB, toDateWIB } from "@/lib/date";
+import {
+  formatDateID,
+  formatDateTimeWIB,
+  formatLastSeenID,
+  formatTimeWIB,
+  toDateWIB,
+} from "@/lib/date";
 import { createClient } from "@/lib/supabase/client";
 import { cn, normalizeSearch } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -70,6 +76,7 @@ export function ChatWorkspace() {
     contacts,
     contactsLoading,
     onlineUserIds,
+    lastSeenByUser,
     unreadBySender,
     groupUnread,
     markDirectRead,
@@ -101,6 +108,17 @@ export function ChatWorkspace() {
   const [sending, setSending] = useState(false);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(0);
+
+  // Perbarui jam lokal tiap 30 detik agar label "X menit lalu" bergerak otomatis
+  useEffect(() => {
+    const t = window.setTimeout(() => setNowMs(Date.now()), 0);
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => {
+      window.clearTimeout(t);
+      window.clearInterval(id);
+    };
+  }, []);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -397,6 +415,13 @@ export function ChatWorkspace() {
   const activePeerOnline = activePeer
     ? onlineUserIds.has(activePeer.id)
     : false;
+  const activePeerLastSeenIso = activePeer
+    ? (lastSeenByUser[activePeer.id] ?? activePeer.last_seen_at ?? null)
+    : null;
+  const activePeerLastSeenLabel =
+    activePeer && !activePeerOnline && nowMs > 0
+      ? formatLastSeenID(activePeerLastSeenIso, nowMs)
+      : null;
   const groupPreview = lastPreviewByRoom.group;
 
   return (
@@ -559,6 +584,12 @@ export function ChatWorkspace() {
                 const isOnline = onlineUserIds.has(peer.id);
                 const unread = unreadBySender[peer.id] ?? 0;
                 const preview = lastPreviewByRoom[peer.id];
+                const peerLastSeenIso =
+                  lastSeenByUser[peer.id] ?? peer.last_seen_at ?? null;
+                const peerLastSeenLabel =
+                  !isOnline && nowMs > 0
+                    ? formatLastSeenID(peerLastSeenIso, nowMs)
+                    : null;
 
                 return (
                   <div
@@ -578,7 +609,13 @@ export function ChatWorkspace() {
                           {getInitials(peer.full_name)}
                         </div>
                         <span
-                          title={isOnline ? "Online" : "Offline"}
+                          title={
+                            isOnline
+                              ? "Online"
+                              : peerLastSeenLabel
+                                ? `Offline · ${peerLastSeenLabel}`
+                                : "Offline"
+                          }
                           className={cn(
                             "absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white",
                             isOnline ? "bg-[#15803D]" : "bg-[#CBD5E1]"
@@ -600,9 +637,13 @@ export function ChatWorkspace() {
                           <p className="truncate text-xs text-[#64748B]">
                             {preview
                               ? preview.text
-                              : peer.role === "admin"
-                                ? "Admin"
-                                : "Sales"}
+                              : isOnline
+                                ? "Online"
+                                : peerLastSeenLabel
+                                  ? `Offline · ${peerLastSeenLabel}`
+                                  : peer.role === "admin"
+                                    ? "Admin"
+                                    : "Sales"}
                           </p>
                           {unread > 0 ? (
                             <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#BE123C] px-1.5 font-mono text-[10px] font-bold text-white tabular-nums">
@@ -617,6 +658,11 @@ export function ChatWorkspace() {
                             </Badge>
                           )}
                         </div>
+                        {preview && !isOnline && peerLastSeenLabel && (
+                          <p className="mt-0.5 truncate text-[10px] text-[#94A3B8] tabular-nums">
+                            Offline · {peerLastSeenLabel}
+                          </p>
+                        )}
                       </div>
                     </button>
 
@@ -687,12 +733,21 @@ export function ChatWorkspace() {
                     <p className="truncate text-sm font-semibold text-[#0F172A]">
                       {selectedRoom.peer.full_name}
                     </p>
-                    <p className="truncate text-[11px] text-[#64748B]">
+                    <p
+                      className="truncate text-[11px] text-[#64748B] tabular-nums"
+                      title={
+                        !activePeerOnline && activePeerLastSeenIso
+                          ? `Terakhir online: ${formatDateTimeWIB(activePeerLastSeenIso)}`
+                          : undefined
+                      }
+                    >
                       {selectedRoom.peer.role === "admin" ? "Admin" : "Sales"} ·{" "}
                       {activePeerOnline ? (
                         <span className="font-medium text-[#15803D]">
                           Online
                         </span>
+                      ) : activePeerLastSeenLabel ? (
+                        <span>Offline · {activePeerLastSeenLabel}</span>
                       ) : (
                         "Offline"
                       )}

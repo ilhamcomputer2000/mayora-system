@@ -28,6 +28,7 @@ export interface ChatContact {
   id: string;
   full_name: string;
   role: UserRole;
+  last_seen_at?: string | null;
 }
 
 export type Database = {
@@ -302,6 +303,29 @@ export type Database = {
             foreignKeyName: "chat_messages_recipient_id_fkey";
             columns: ["recipient_id"];
             isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      user_presence: {
+        Row: {
+          user_id: string;
+          last_seen_at: string;
+        };
+        Insert: {
+          user_id: string;
+          last_seen_at?: string;
+        };
+        Update: {
+          user_id?: string;
+          last_seen_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "user_presence_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: true;
             referencedRelation: "profiles";
             referencedColumns: ["id"];
           },

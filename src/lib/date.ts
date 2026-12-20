@@ -83,3 +83,33 @@ export function formatTimeWIB(iso: string): string {
   }).format(dt);
   return `${formatted.replace(".", ":")} WIB`;
 }
+
+/**
+ * Format timestamp terakhir aktif menjadi teks relatif Bahasa Indonesia,
+ * contoh: "baru saja", "3 menit lalu", "2 jam lalu", "4 hari lalu", atau "12 Des 2026, 14:30".
+ */
+export function formatLastSeenID(
+  iso: string | null | undefined,
+  nowMs: number = Date.now()
+): string | null {
+  if (!iso) return null;
+  const dt = new Date(iso);
+  const ts = dt.getTime();
+  if (Number.isNaN(ts)) return null;
+
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return "baru saja";
+
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} menit lalu`;
+
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} jam lalu`;
+
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay < 7) return `${diffDay} hari lalu`;
+
+  const datePart = formatDateID(toDateWIB(iso));
+  const timePart = formatTimeWIB(iso).replace(" WIB", "");
+  return `${datePart}, ${timePart}`;
+}
