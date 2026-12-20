@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -39,9 +40,14 @@ export function AdminShell({
       {/* Sidebar Desktop (fixed agar tetap di tempat saat scroll data panjang) */}
       <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:w-60 lg:flex-col lg:border-r lg:border-[#E2E8F0] lg:bg-white">
         <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-[#E2E8F0] px-4">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#0F766E] text-xs font-semibold text-white">
-            FO
-          </div>
+          <Image
+            src="/logo-mayora-home.png"
+            alt="Logo Mayora Home"
+            width={36}
+            height={36}
+            priority
+            className="h-9 w-9 shrink-0 object-contain"
+          />
           <div className="min-w-0 leading-tight">
             <p className="truncate text-sm font-semibold text-[#0F172A]">
               Admin Panel
@@ -91,9 +97,14 @@ export function AdminShell({
         <header className="sticky top-0 z-30 border-b border-[#E2E8F0] bg-white">
           <div className="flex h-14 items-center justify-between gap-2 px-3 sm:px-6">
             <div className="flex min-w-0 items-center gap-2">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#0F766E] text-xs font-semibold text-white lg:hidden">
-                FO
-              </div>
+              <Image
+                src="/logo-mayora-home.png"
+                alt="Logo Mayora Home"
+                width={32}
+                height={32}
+                priority
+                className="h-8 w-8 shrink-0 object-contain lg:hidden"
+              />
               <span className="truncate text-sm font-semibold text-[#0F172A] lg:hidden">
                 Admin Panel
               </span>
