@@ -4,16 +4,42 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { AlertCircle, Loader2, Lock } from "lucide-react";
+import { AlertCircle, Loader2, Lock, MapPin, ShieldAlert } from "lucide-react";
 import { createClient, isSupabasePublicConfigured } from "@/lib/supabase/client";
-import { recordActivityEvent } from "@/lib/activity-logger";
+import {
+  collectClientGpsLocation,
+  recordActivityEvent,
+  type ClientGpsLocation,
+} from "@/lib/activity-logger";
 import { getIdleActivityKey } from "@/components/layout/idle-logout-guard";
 import { loginSchema } from "@/lib/validators";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { z } from "zod";
 
 type LoginValues = z.infer<typeof loginSchema>;
+
+async function queryGeolocationPermission(): Promise<
+  "granted" | "denied" | "prompt" | "unsupported"
+> {
+  if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+    return "unsupported";
+  }
+  try {
+    if (!navigator.permissions?.query) return "prompt";
+    const status = await navigator.permissions.query({ name: "geolocation" });
+    return status.state;
+  } catch {
+    return "prompt";
+  }
+}
 
 export function LoginForm({
   nextPath,
@@ -30,6 +56,11 @@ export function LoginForm({
         ? "Sesi Anda berakhir otomatis karena tidak ada aktivitas. Silakan masuk kembali."
         : null
   );
+  const [pendingValues, setPendingValues] = useState<LoginValues | null>(null);
+  const [locationModalMode, setLocationModalMode] = useState<
+    "prompt" | "denied" | null
+  >(null);
+  const [locationBusy, setLocationBusy] = useState(false);
 
   const {
     register,
@@ -42,15 +73,11 @@ export function LoginForm({
 
   const configured = isSupabasePublicConfigured();
 
-  async function onSubmit(values: LoginValues) {
+  async function completeLogin(
+    values: LoginValues,
+    gps: ClientGpsLocation | null
+  ) {
     setServerError(null);
-    if (!configured) {
-      setServerError(
-        "Konfigurasi Supabase belum diisi di .env.local. Hubungi pengelola aplikasi."
-      );
-      return;
-    }
-
     const supabase = createClient();
     const { data, error } = await supabase.auth.signInWithPassword({
       email: values.email,
@@ -91,7 +118,7 @@ export function LoginForm({
     await recordActivityEvent(
       "USER_LOGIN",
       { role: profile.role },
-      { keepalive: true, captureGps: true }
+      { keepalive: true, gps }
     );
 
     const safeNext =
@@ -107,75 +134,215 @@ export function LoginForm({
     router.refresh();
   }
 
+  async function onSubmit(values: LoginValues) {
+    setServerError(null);
+    if (!configured) {
+      setServerError(
+        "Konfigurasi Supabase belum diisi di .env.local. Hubungi pengelola aplikasi."
+      );
+      return;
+    }
+
+    const perm = await queryGeolocationPermission();
+    if (perm === "granted") {
+      const gps = await collectClientGpsLocation(5000);
+      await completeLogin(values, gps);
+      return;
+    }
+
+    if (perm === "unsupported") {
+      await completeLogin(values, null);
+      return;
+    }
+
+    setPendingValues(values);
+    setLocationModalMode(perm === "denied" ? "denied" : "prompt");
+  }
+
+  async function handleAllowLocationAndLogin() {
+    if (!pendingValues || locationBusy) return;
+    // Panggil geolocation langsung dari event klik agar browser selalu menampilkan
+    // prompt izin lokasi (tidak disembunyikan ke ikon address bar)
+    const gpsPromise = collectClientGpsLocation(8000);
+    setLocationBusy(true);
+    try {
+      const gps = await gpsPromise;
+      const permAfter = !gps ? await queryGeolocationPermission() : "granted";
+      if (!gps && permAfter === "denied" && locationModalMode === "denied") {
+        // Tetap di modal agar user bisa lihat panduan buka blokir atau pilih lanjut tanpa lokasi
+        return;
+      }
+      setLocationModalMode(null);
+      await completeLogin(pendingValues, gps);
+      setPendingValues(null);
+    } finally {
+      setLocationBusy(false);
+    }
+  }
+
+  async function handleSkipLocationAndLogin() {
+    if (!pendingValues || locationBusy) return;
+    setLocationBusy(true);
+    try {
+      const values = pendingValues;
+      setLocationModalMode(null);
+      setPendingValues(null);
+      await completeLogin(values, null);
+    } finally {
+      setLocationBusy(false);
+    }
+  }
+
+  const busy = isSubmitting || locationBusy;
+
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
-      {serverError && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-md border border-[#FECDD3] bg-[#FFF1F2] p-3 text-sm text-[#BE123C]"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
-          <span>{serverError}</span>
+    <>
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+        {serverError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-md border border-[#FECDD3] bg-[#FFF1F2] p-3 text-sm text-[#BE123C]"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>{serverError}</span>
+          </div>
+        )}
+
+        <div className="space-y-1.5">
+          <label
+            htmlFor="email"
+            className="block text-sm font-medium text-[#0F172A]"
+          >
+            Email
+          </label>
+          <Input
+            id="email"
+            type="email"
+            autoComplete="email"
+            placeholder="nama@perusahaan.com"
+            {...register("email")}
+          />
+          {errors.email && (
+            <p className="text-xs text-[#BE123C]">{errors.email.message}</p>
+          )}
         </div>
-      )}
 
-      <div className="space-y-1.5">
-        <label
-          htmlFor="email"
-          className="block text-sm font-medium text-[#0F172A]"
+        <div className="space-y-1.5">
+          <label
+            htmlFor="password"
+            className="block text-sm font-medium text-[#0F172A]"
+          >
+            Password
+          </label>
+          <Input
+            id="password"
+            type="password"
+            autoComplete="current-password"
+            placeholder="Masukkan password"
+            {...register("password")}
+          />
+          {errors.password && (
+            <p className="text-xs text-[#BE123C]">{errors.password.message}</p>
+          )}
+        </div>
+
+        <Button
+          type="submit"
+          variant="sales"
+          size="lg"
+          className="w-full"
+          disabled={busy}
         >
-          Email
-        </label>
-        <Input
-          id="email"
-          type="email"
-          autoComplete="email"
-          placeholder="nama@perusahaan.com"
-          {...register("email")}
-        />
-        {errors.email && (
-          <p className="text-xs text-[#BE123C]">{errors.email.message}</p>
-        )}
-      </div>
+          {busy ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+              Memproses...
+            </>
+          ) : (
+            <>
+              <Lock className="h-4 w-4" strokeWidth={1.75} />
+              Masuk
+            </>
+          )}
+        </Button>
+      </form>
 
-      <div className="space-y-1.5">
-        <label
-          htmlFor="password"
-          className="block text-sm font-medium text-[#0F172A]"
-        >
-          Password
-        </label>
-        <Input
-          id="password"
-          type="password"
-          autoComplete="current-password"
-          placeholder="Masukkan password"
-          {...register("password")}
-        />
-        {errors.password && (
-          <p className="text-xs text-[#BE123C]">{errors.password.message}</p>
-        )}
-      </div>
-
-      <Button
-        type="submit"
-        variant="sales"
-        size="lg"
-        className="w-full"
-        disabled={isSubmitting}
+      <Dialog
+        open={locationModalMode !== null}
+        onOpenChange={(open) => {
+          if (!open && !locationBusy) {
+            setLocationModalMode(null);
+            setPendingValues(null);
+          }
+        }}
       >
-        {isSubmitting ? (
-          <>
-            <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
-            Memproses...
-          </>
-        ) : (
-          <>
-            <Lock className="h-4 w-4" strokeWidth={1.75} />
-            Masuk
-          </>
-        )}
-      </Button>
-    </form>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <div
+              className={
+                locationModalMode === "denied"
+                  ? "mb-1 inline-flex w-fit items-center gap-1.5 rounded border border-[#FDE68A] bg-[#FFFBEB] px-2 py-0.5 text-xs font-medium text-[#B45309]"
+                  : "mb-1 inline-flex w-fit items-center gap-1.5 rounded border border-[#99F6E4] bg-[#F0FDFA] px-2 py-0.5 text-xs font-medium text-[#0F766E]"
+              }
+            >
+              {locationModalMode === "denied" ? (
+                <>
+                  <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Akses Lokasi Diblokir
+                </>
+              ) : (
+                <>
+                  <MapPin className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Verifikasi Lokasi (Opsional)
+                </>
+              )}
+            </div>
+            <DialogTitle>
+              {locationModalMode === "denied"
+                ? "Lokasi Belum Diizinkan di Browser"
+                : "Izinkan Lokasi Saat Login?"}
+            </DialogTitle>
+            <DialogDescription>
+              {locationModalMode === "denied"
+                ? "Klik ikon lokasi di bilah alamat browser (pojok kanan URL) lalu pilih Izinkan agar lokasi tercatat akurat di log Admin. Anda tetap bisa masuk tanpa lokasi."
+                : "Lokasi GPS dipakai untuk mencatat alamat login secara akurat di log Admin. Jika tidak diizinkan, Anda tetap bisa masuk (memakai perkiraan lokasi IP)."}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void handleSkipLocationAndLogin()}
+              disabled={locationBusy}
+            >
+              Masuk Tanpa Lokasi
+            </Button>
+            <Button
+              type="button"
+              variant="sales"
+              size="sm"
+              onClick={() => void handleAllowLocationAndLogin()}
+              disabled={locationBusy}
+            >
+              {locationBusy ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+                  Mengambil...
+                </>
+              ) : (
+                <>
+                  <MapPin className="h-4 w-4" strokeWidth={1.75} />
+                  {locationModalMode === "denied"
+                    ? "Coba Lagi"
+                    : "Izinkan & Masuk"}
+                </>
+              )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

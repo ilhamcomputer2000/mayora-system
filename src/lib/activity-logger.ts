@@ -144,12 +144,21 @@ export async function recordActivityEvent(
   {
     keepalive = false,
     captureGps = false,
-  }: { keepalive?: boolean; captureGps?: boolean } = {}
+    gps: preCapturedGps,
+  }: {
+    keepalive?: boolean;
+    captureGps?: boolean;
+    gps?: ClientGpsLocation | null;
+  } = {}
 ): Promise<void> {
   try {
     const [deviceHints, gps] = await Promise.all([
       collectClientDeviceHints(),
-      captureGps ? collectClientGpsLocation(5000) : Promise.resolve(null),
+      preCapturedGps !== undefined
+        ? Promise.resolve(preCapturedGps)
+        : captureGps
+          ? collectClientGpsLocation(5000)
+          : Promise.resolve(null),
     ]);
     await fetch("/api/logs/event", {
       method: "POST",
