@@ -22,7 +22,7 @@ export default async function AdminDashboardPage() {
         .limit(300),
       supabase
         .from("products")
-        .select("id, sku_baru, sku_lama, nama_produk")
+        .select("id, sku_baru, sku_lama, nama_produk, harga")
         .order("nama_produk", { ascending: true }),
     ]);
 

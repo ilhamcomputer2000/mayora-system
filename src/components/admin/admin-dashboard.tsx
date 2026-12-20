@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatDateID, formatDateTimeWIB, getTodayWIB } from "@/lib/date";
-import { cn, formatNumber, normalizeSearch } from "@/lib/utils";
+import { cn, formatNumber, formatRupiah, normalizeSearch } from "@/lib/utils";
 import type { RequestFulfillmentInfo } from "@/lib/request-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -61,7 +61,7 @@ export function AdminDashboard({
 }: {
   initialTransactions: TransactionWithItems[];
   initialFulfillmentMap?: Record<string, RequestFulfillmentInfo>;
-  products: Pick<Product, "id" | "sku_baru" | "sku_lama" | "nama_produk">[];
+  products: Pick<Product, "id" | "sku_baru" | "sku_lama" | "nama_produk" | "harga">[];
 }) {
   const [transactions, setTransactions] =
     useState<TransactionWithItems[]>(initialTransactions);
@@ -250,6 +250,26 @@ export function AdminDashboard({
       activeSalesCount: salesSet.size,
     };
   }, [transactions]);
+
+  const productPriceMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of products) {
+      map.set(p.id, Number(p.harga ?? 0));
+    }
+    return map;
+  }, [products]);
+
+  const getTransactionTotalHarga = useCallback(
+    (trx: TransactionWithItems) => {
+      let sum = 0;
+      for (const item of trx.transaction_items ?? []) {
+        const price = productPriceMap.get(item.product_id) ?? 0;
+        if (price > 0) sum += price * item.qty;
+      }
+      return Math.round(sum * 100) / 100;
+    },
+    [productPriceMap]
+  );
 
   const salesNames = useMemo(() => {
     const names = new Set<string>();
@@ -714,6 +734,7 @@ export function AdminDashboard({
                     <th className="px-4 py-3 whitespace-nowrap">Nama Sales</th>
                     <th className="px-4 py-3 text-right whitespace-nowrap">SKU</th>
                     <th className="px-4 py-3 text-right whitespace-nowrap">Total QTY</th>
+                    <th className="px-4 py-3 text-right whitespace-nowrap">Total Harga</th>
                     <th className="px-4 py-3 whitespace-nowrap">Catatan</th>
                     <th className="px-4 py-3 whitespace-nowrap">Terakhir Diupdate</th>
                     <th className="px-4 py-3 text-right whitespace-nowrap">Aksi</th>
@@ -723,6 +744,7 @@ export function AdminDashboard({
                   {paginatedTransactions.map((trx) => {
                     const items = trx.transaction_items ?? [];
                     const totalQty = items.reduce((s, i) => s + i.qty, 0);
+                    const totalHarga = getTransactionTotalHarga(trx);
                     const isSales = trx.type === "penjualan";
                     const edited = wasEditedByAdmin(trx);
 
@@ -763,6 +785,18 @@ export function AdminDashboard({
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-sm font-semibold text-[#0F172A] tabular-nums">
                           {formatNumber(totalQty)}
+                        </td>
+                        <td
+                          className={cn(
+                            "px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap",
+                            totalHarga > 0
+                              ? isSales
+                                ? "text-[#0F766E]"
+                                : "text-[#B45309]"
+                              : "text-[#94A3B8]"
+                          )}
+                        >
+                          {totalHarga > 0 ? formatRupiah(totalHarga) : "-"}
                         </td>
                         <td className="max-w-[200px] truncate px-4 py-3 text-xs text-[#475569]">
                           {trx.notes ?? "-"}
@@ -862,6 +896,16 @@ export function AdminDashboard({
                           {formatDateID(trx.trx_date)} · {formatNumber(items.length)} SKU ·{" "}
                           {formatNumber(totalQty)} QTY
                         </p>
+                        {getTransactionTotalHarga(trx) > 0 && (
+                          <p
+                            className={cn(
+                              "font-mono text-xs font-semibold tabular-nums",
+                              isSales ? "text-[#0F766E]" : "text-[#B45309]"
+                            )}
+                          >
+                            Total Harga: {formatRupiah(getTransactionTotalHarga(trx))}
+                          </p>
+                        )}
                         {wasEditedByAdmin(trx) && (
                           <p className="text-[11px] text-[#64748B] tabular-nums">
                             Diupdate: {formatDateTimeWIB(trx.updated_at)}
@@ -954,30 +998,70 @@ export function AdminDashboard({
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#475569]">
-                        <th className="px-3 py-2 font-medium">SKU Lama</th>
-                        <th className="px-3 py-2 font-medium">SKU Baru</th>
+                        <th className="px-3 py-2 font-medium whitespace-nowrap">SKU Lama</th>
+                        <th className="px-3 py-2 font-medium whitespace-nowrap">SKU Baru</th>
                         <th className="px-3 py-2 font-medium">Nama Produk</th>
-                        <th className="px-3 py-2 text-right font-medium">QTY</th>
+                        <th className="px-3 py-2 text-right font-medium whitespace-nowrap">Harga</th>
+                        <th className="px-3 py-2 text-right font-medium whitespace-nowrap">QTY</th>
+                        <th className="px-3 py-2 text-right font-medium whitespace-nowrap">Subtotal</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E2E8F0]">
-                      {(detailTrx.transaction_items ?? []).map((item) => (
-                        <tr key={item.id}>
-                          <td className="px-3 py-2 font-mono text-[#475569] tabular-nums">
-                            {item.sku_lama_snapshot ?? "-"}
-                          </td>
-                          <td className="px-3 py-2 font-mono font-medium text-[#0F172A] tabular-nums">
-                            {item.sku_baru_snapshot}
-                          </td>
-                          <td className="px-3 py-2 text-[#0F172A]">
-                            {item.nama_produk_snapshot}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono font-semibold text-[#0F172A] tabular-nums">
-                            {formatNumber(item.qty)}
-                          </td>
-                        </tr>
-                      ))}
+                      {(detailTrx.transaction_items ?? []).map((item) => {
+                        const unitPrice = productPriceMap.get(item.product_id) ?? 0;
+                        const subtotal = unitPrice * item.qty;
+                        return (
+                          <tr key={item.id}>
+                            <td className="px-3 py-2 font-mono text-[#475569] tabular-nums whitespace-nowrap">
+                              {item.sku_lama_snapshot ?? "-"}
+                            </td>
+                            <td className="px-3 py-2 font-mono font-medium text-[#0F172A] tabular-nums whitespace-nowrap">
+                              {item.sku_baru_snapshot}
+                            </td>
+                            <td className="px-3 py-2 text-[#0F172A]">
+                              {item.nama_produk_snapshot}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono text-[#475569] tabular-nums whitespace-nowrap">
+                              {unitPrice > 0 ? formatRupiah(unitPrice) : "-"}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-semibold text-[#0F172A] tabular-nums whitespace-nowrap">
+                              {formatNumber(item.qty)}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-semibold text-[#0F172A] tabular-nums whitespace-nowrap">
+                              {unitPrice > 0 ? formatRupiah(subtotal) : "-"}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
+                    <tfoot>
+                      <tr className="border-t border-[#E2E8F0] bg-[#F8FAFC]">
+                        <td
+                          colSpan={4}
+                          className="px-3 py-2.5 text-right text-xs font-semibold text-[#475569]"
+                        >
+                          Total
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-xs font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
+                          {formatNumber(
+                            (detailTrx.transaction_items ?? []).reduce(
+                              (sum, i) => sum + i.qty,
+                              0
+                            )
+                          )}
+                        </td>
+                        <td
+                          className={cn(
+                            "px-3 py-2.5 text-right font-mono text-xs font-bold tabular-nums whitespace-nowrap",
+                            detailTrx.type === "penjualan"
+                              ? "text-[#0F766E]"
+                              : "text-[#B45309]"
+                          )}
+                        >
+                          {formatRupiah(getTransactionTotalHarga(detailTrx))}
+                        </td>
+                      </tr>
+                    </tfoot>
                   </table>
                 </div>
 
@@ -1190,47 +1274,69 @@ export function AdminDashboard({
                     Item Produk ({editItems.length})
                   </p>
                   <div className="max-h-60 divide-y divide-[#E2E8F0] overflow-y-auto rounded-md border border-[#E2E8F0]">
-                    {editItems.map((item) => (
-                      <div
-                        key={item.product_id}
-                        className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <span className="font-mono font-medium text-[#0F172A] tabular-nums">
-                            {item.sku_baru}
-                          </span>
-                          <p className="truncate text-[#475569]">{item.nama_produk}</p>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="number"
-                            min={1}
-                            value={item.qty}
-                            onChange={(e) => {
-                              const next = Math.max(1, parseInt(e.target.value, 10) || 1);
-                              setEditItems((prev) =>
-                                prev.map((x) =>
-                                  x.product_id === item.product_id ? { ...x, qty: next } : x
+                    {editItems.map((item) => {
+                      const unitPrice = productPriceMap.get(item.product_id) ?? 0;
+                      return (
+                        <div
+                          key={item.product_id}
+                          className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <span className="font-mono font-medium text-[#0F172A] tabular-nums">
+                              {item.sku_baru}
+                            </span>
+                            <p className="truncate text-[#475569]">{item.nama_produk}</p>
+                            {unitPrice > 0 && (
+                              <p className="font-mono text-[11px] text-[#0F766E] tabular-nums">
+                                {formatRupiah(unitPrice)} × {formatNumber(item.qty)} ={" "}
+                                {formatRupiah(unitPrice * item.qty)}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={1}
+                              value={item.qty}
+                              onChange={(e) => {
+                                const next = Math.max(1, parseInt(e.target.value, 10) || 1);
+                                setEditItems((prev) =>
+                                  prev.map((x) =>
+                                    x.product_id === item.product_id ? { ...x, qty: next } : x
+                                  )
+                                );
+                              }}
+                              className="h-9 w-16 rounded border border-[#CBD5E1] px-2 text-right font-mono text-sm tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditItems((prev) =>
+                                  prev.filter((x) => x.product_id !== item.product_id)
                                 )
-                              );
-                            }}
-                            className="h-9 w-16 rounded border border-[#CBD5E1] px-2 text-right font-mono text-sm tabular-nums"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEditItems((prev) =>
-                                prev.filter((x) => x.product_id !== item.product_id)
-                              )
-                            }
-                            className="inline-flex h-9 w-9 items-center justify-center rounded text-[#BE123C] hover:bg-[#FFF1F2]"
-                            aria-label={`Hapus ${item.nama_produk}`}
-                          >
-                            <Trash2 className="h-4 w-4" strokeWidth={1.75} />
-                          </button>
+                              }
+                              className="inline-flex h-9 w-9 items-center justify-center rounded text-[#BE123C] hover:bg-[#FFF1F2]"
+                              aria-label={`Hapus ${item.nama_produk}`}
+                            >
+                              <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs">
+                    <span className="font-medium text-[#475569]">Estimasi Total Harga</span>
+                    <span className="font-mono font-semibold text-[#0F766E] tabular-nums">
+                      {formatRupiah(
+                        editItems.reduce(
+                          (sum, item) =>
+                            sum + (productPriceMap.get(item.product_id) ?? 0) * item.qty,
+                          0
+                        )
+                      )}
+                    </span>
                   </div>
 
                   <div className="flex gap-2">

@@ -8,7 +8,8 @@ import type { TransactionWithItems } from "@/types/database";
 function populateSheet(
   sheet: ExcelJS.Worksheet,
   rows: TransactionWithItems[],
-  headerFillHex: string
+  headerFillHex: string,
+  priceMap: Map<string, number>
 ) {
   sheet.columns = [
     { header: "Tanggal", key: "trx_date", width: 14 },
@@ -18,7 +19,9 @@ function populateSheet(
     { header: "SKU Lama", key: "sku_lama", width: 14 },
     { header: "SKU Baru", key: "sku_baru", width: 14 },
     { header: "Nama Produk", key: "nama_produk", width: 42 },
+    { header: "Harga Satuan (Rp)", key: "harga_satuan", width: 18 },
     { header: "QTY", key: "qty", width: 10 },
+    { header: "Total Harga (Rp)", key: "total_harga", width: 18 },
     { header: "Catatan", key: "notes", width: 32 },
   ];
 
@@ -43,6 +46,8 @@ function populateSheet(
     const updatedLabel = wasEdited ? formatDateTimeWIB(trx.updated_at) : "";
 
     for (const item of items) {
+      const unitPrice = priceMap.get(item.product_id) ?? 0;
+      const totalHarga = Math.round(unitPrice * item.qty * 100) / 100;
       sheet.addRow({
         trx_date: trx.trx_date,
         created_at: formatDateTimeWIB(trx.created_at),
@@ -51,7 +56,9 @@ function populateSheet(
         sku_lama: item.sku_lama_snapshot ?? "",
         sku_baru: item.sku_baru_snapshot,
         nama_produk: item.nama_produk_snapshot,
+        harga_satuan: unitPrice,
         qty: item.qty,
+        total_harga: totalHarga,
         notes: trx.notes ?? "",
       });
     }
@@ -67,15 +74,19 @@ function populateSheet(
       };
     });
     if (rowNumber > 1) {
+      row.getCell("harga_satuan").alignment = { horizontal: "right" };
+      row.getCell("harga_satuan").numFmt = "#,##0";
       row.getCell("qty").alignment = { horizontal: "right" };
       row.getCell("qty").numFmt = "#,##0";
+      row.getCell("total_harga").alignment = { horizontal: "right" };
+      row.getCell("total_harga").numFmt = "#,##0";
     }
   });
 
   sheet.views = [{ state: "frozen", ySplit: 1 }];
   sheet.autoFilter = {
     from: { row: 1, column: 1 },
-    to: { row: 1, column: 9 },
+    to: { row: 1, column: 11 },
   };
 }
 
@@ -115,9 +126,17 @@ export async function GET(request: Request) {
     dbQuery = dbQuery.ilike("sales_name_snapshot", `%${escapedSales}%`);
   }
 
-  const { data, error } = await dbQuery;
+  const [{ data, error }, { data: productPrices }] = await Promise.all([
+    dbQuery,
+    supabase.from("products").select("id, harga"),
+  ]);
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  const priceMap = new Map<string, number>();
+  for (const p of productPrices ?? []) {
+    priceMap.set(p.id, Number(p.harga ?? 0));
   }
 
   let rows = (data ?? []) as TransactionWithItems[];
@@ -143,10 +162,10 @@ export async function GET(request: Request) {
   workbook.created = new Date();
 
   const penjualanSheet = workbook.addWorksheet("Penjualan");
-  populateSheet(penjualanSheet, penjualanRows, "FF0F766E");
+  populateSheet(penjualanSheet, penjualanRows, "FF0F766E", priceMap);
 
   const permintaanSheet = workbook.addWorksheet("Permintaan Barang");
-  populateSheet(permintaanSheet, permintaanRows, "FFB45309");
+  populateSheet(permintaanSheet, permintaanRows, "FFB45309", priceMap);
 
   const buffer = await workbook.xlsx.writeBuffer();
   const filename = `laporan-penjualan-permintaan-${getTodayWIB()}.xlsx`;
