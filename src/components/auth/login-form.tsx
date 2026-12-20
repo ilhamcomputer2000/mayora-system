@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { AlertCircle, Loader2, Lock, MapPin, ShieldAlert } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, Loader2, Lock, MapPin, ShieldAlert } from "lucide-react";
 import { createClient, isSupabasePublicConfigured } from "@/lib/supabase/client";
 import {
   collectClientGpsLocation,
@@ -61,6 +61,7 @@ export function LoginForm({
     "prompt" | "denied" | null
   >(null);
   const [locationBusy, setLocationBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   const {
     register,
@@ -234,13 +235,30 @@ export function LoginForm({
           >
             Password
           </label>
-          <Input
-            id="password"
-            type="password"
-            autoComplete="current-password"
-            placeholder="Masukkan password"
-            {...register("password")}
-          />
+          <div className="relative">
+            <Input
+              id="password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="current-password"
+              placeholder="Masukkan password"
+              className="pr-11 [&::-ms-clear]:hidden [&::-ms-reveal]:hidden"
+              {...register("password")}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? "Sembunyikan password" : "Lihat password"}
+              aria-pressed={showPassword}
+              title={showPassword ? "Sembunyikan password" : "Lihat password"}
+              className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] cursor-pointer"
+            >
+              {showPassword ? (
+                <EyeOff className="h-4 w-4" strokeWidth={1.75} />
+              ) : (
+                <Eye className="h-4 w-4" strokeWidth={1.75} />
+              )}
+            </button>
+          </div>
           {errors.password && (
             <p className="text-xs text-[#BE123C]">{errors.password.message}</p>
           )}
