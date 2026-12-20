@@ -108,6 +108,13 @@ export const productFormSchema = z.object({
   source_row_note: z.string().trim().max(200).nullable().optional(),
 });
 
+export const bulkDeleteProductsSchema = z.object({
+  ids: z
+    .array(z.string().uuid("ID produk tidak valid"))
+    .min(1, "Pilih minimal 1 produk untuk dihapus")
+    .max(500, "Maksimal 500 produk dapat dihapus sekaligus"),
+});
+
 export const createUserSchema = z.object({
   email: z.string().trim().email("Format email tidak valid"),
   password: z

@@ -81,3 +81,20 @@ export async function deleteMediaObject(objectKey: string): Promise<void> {
     throw new Error(error.message);
   }
 }
+
+export async function deleteMediaObjects(objectKeys: string[]): Promise<void> {
+  if (!isStorageConfigured()) return;
+  const uniqueKeys = Array.from(
+    new Set(objectKeys.map((k) => k.trim()).filter(Boolean))
+  );
+  if (uniqueKeys.length === 0) return;
+
+  const adminClient = createAdminClient();
+  const { error } = await adminClient.storage
+    .from(STORAGE_BUCKET)
+    .remove(uniqueKeys);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+}

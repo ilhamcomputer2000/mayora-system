@@ -113,6 +113,9 @@ export function ProductManager({
   const [previewTarget, setPreviewTarget] = useState<ImagePreviewTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Hitung frekuensi SKU baru untuk mendeteksi duplikat aktual + catatan Excel
@@ -183,6 +186,22 @@ export function ProductManager({
     () => paginateItems(filteredProducts, page, pageSize),
     [filteredProducts, page, pageSize]
   );
+
+  const selectedProducts = useMemo(
+    () => filteredProducts.filter((p) => selectedIds.has(p.id)),
+    [filteredProducts, selectedIds]
+  );
+
+  const allPageSelected =
+    paginatedProducts.length > 0 &&
+    paginatedProducts.every((p) => selectedIds.has(p.id));
+
+  const somePageSelected =
+    paginatedProducts.some((p) => selectedIds.has(p.id)) && !allPageSelected;
+
+  const allFilteredSelected =
+    filteredProducts.length > 0 &&
+    selectedProducts.length === filteredProducts.length;
 
   const exportUrl = useMemo(() => {
     const params = new URLSearchParams();
@@ -460,6 +479,114 @@ export function ProductManager({
     await refreshProducts();
   }
 
+  function toggleSelectOne(productId: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(productId)) next.delete(productId);
+      else next.add(productId);
+      return next;
+    });
+  }
+
+  function toggleSelectPage() {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        for (const p of paginatedProducts) next.delete(p.id);
+      } else {
+        for (const p of paginatedProducts) next.add(p.id);
+      }
+      return next;
+    });
+  }
+
+  function selectAllFiltered() {
+    setSelectedIds(new Set(filteredProducts.map((p) => p.id)));
+  }
+
+  function clearSelection() {
+    setSelectedIds(new Set());
+  }
+
+  async function handleConfirmBulkDelete() {
+    if (selectedProducts.length === 0 || bulkDeleting) return;
+    setBulkDeleting(true);
+    setFeedback(null);
+
+    const idsToDelete = selectedProducts.map((p) => p.id);
+    try {
+      const res = await fetch("/api/admin/products/bulk-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: idsToDelete }),
+      });
+
+      const json = (await res.json()) as {
+        error?: string;
+        deletedIds?: string[];
+        deletedCount?: number;
+        blocked?: Array<{ id: string; sku_baru: string; nama_produk: string }>;
+        storageCleanupFailed?: boolean;
+      };
+
+      if (!res.ok) {
+        setBulkDeleteOpen(false);
+        setFeedback({
+          kind: "error",
+          text: json.error ?? "Gagal menghapus produk terpilih.",
+        });
+        return;
+      }
+
+      const deletedCount = json.deletedCount ?? 0;
+      const blocked = json.blocked ?? [];
+      const blockedPreview = blocked
+        .slice(0, 5)
+        .map((b) => b.sku_baru)
+        .join(", ");
+      const blockedSuffix =
+        blocked.length > 5 ? `, dan ${blocked.length - 5} lainnya` : "";
+      const storageNote = json.storageCleanupFailed
+        ? " (Sebagian file foto gagal dibersihkan dari Storage.)"
+        : "";
+
+      setBulkDeleteOpen(false);
+      clearSelection();
+
+      if (deletedCount > 0 && blocked.length === 0) {
+        setFeedback({
+          kind: "success",
+          text: `Berhasil menghapus ${deletedCount} produk terpilih.${storageNote}`,
+        });
+      } else if (deletedCount > 0 && blocked.length > 0) {
+        setFeedback({
+          kind: "error",
+          text: `Berhasil menghapus ${deletedCount} produk. ${blocked.length} produk dilewati karena sudah dipakai dalam transaksi (${blockedPreview}${blockedSuffix}). Gunakan Nonaktifkan untuk menyembunyikannya.${storageNote}`,
+        });
+      } else if (blocked.length > 0) {
+        setFeedback({
+          kind: "error",
+          text: `Tidak ada produk yang dihapus. ${blocked.length} produk terpilih sudah dipakai dalam transaksi (${blockedPreview}${blockedSuffix}). Gunakan Nonaktifkan sebagai gantinya.`,
+        });
+      } else {
+        setFeedback({
+          kind: "error",
+          text: "Tidak ada produk yang dihapus.",
+        });
+      }
+
+      await refreshProducts();
+    } catch {
+      setBulkDeleteOpen(false);
+      setFeedback({
+        kind: "error",
+        text: "Koneksi gagal saat menghapus produk terpilih. Coba lagi.",
+      });
+    } finally {
+      setBulkDeleting(false);
+    }
+  }
+
   async function handleConfirmDelete() {
     if (!deleteTarget || deleting) return;
     setDeleting(true);
@@ -499,7 +626,14 @@ export function ProductManager({
       }
 
       const deletedName = deleteTarget.nama_produk;
+      const deletedId = deleteTarget.id;
       setDeleteTarget(null);
+      setSelectedIds((prev) => {
+        if (!prev.has(deletedId)) return prev;
+        const next = new Set(prev);
+        next.delete(deletedId);
+        return next;
+      });
       setFeedback({
         kind: "success",
         text: `Produk "${deletedName}" berhasil dihapus.`,
@@ -575,6 +709,7 @@ export function ProductManager({
             onChange={(e) => {
               setSearch(e.target.value);
               setPage(1);
+              clearSelection();
             }}
             placeholder="Cari SKU, nama, kategori, area cover, atau TL..."
             className="h-10 pl-9"
@@ -596,6 +731,7 @@ export function ProductManager({
               onClick={() => {
                 setFilterMode(item.key);
                 setPage(1);
+                clearSelection();
               }}
               className={cn(
                 "h-9 rounded-md border px-3 text-xs font-medium transition-colors cursor-pointer tabular-nums",
@@ -612,12 +748,68 @@ export function ProductManager({
         </div>
       </div>
 
+      {/* Bar Aksi Seleksi Massal */}
+      {selectedProducts.length > 0 && (
+        <div
+          role="region"
+          aria-label="Aksi produk terpilih"
+          className="flex flex-col gap-2 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#881337]">
+            <span className="font-semibold tabular-nums">
+              {selectedProducts.length} produk dipilih
+            </span>
+            {!allFilteredSelected && filteredProducts.length > paginatedProducts.length && (
+              <button
+                type="button"
+                onClick={selectAllFiltered}
+                className="font-medium text-[#0F766E] underline underline-offset-2 hover:text-[#115E59] cursor-pointer tabular-nums"
+              >
+                Pilih semua {filteredProducts.length} produk
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={clearSelection}
+              className="font-medium text-[#475569] underline underline-offset-2 hover:text-[#0F172A] cursor-pointer"
+            >
+              Batalkan pilihan
+            </button>
+          </div>
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={() => {
+              setFeedback(null);
+              setBulkDeleteOpen(true);
+            }}
+            disabled={bulkDeleting}
+          >
+            <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+            Hapus Terpilih ({selectedProducts.length})
+          </Button>
+        </div>
+      )}
+
       {/* Tabel Produk */}
       <div className="overflow-hidden rounded-lg border border-[#E2E8F0] bg-white">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-medium text-[#475569]">
+                <th className="w-10 px-3 py-3">
+                  <input
+                    type="checkbox"
+                    checked={allPageSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = somePageSelected;
+                    }}
+                    onChange={toggleSelectPage}
+                    disabled={paginatedProducts.length === 0}
+                    aria-label="Pilih semua produk di halaman ini"
+                    className="h-4 w-4 rounded border-[#CBD5E1] accent-[#0F766E] cursor-pointer align-middle"
+                  />
+                </th>
                 <th className="px-3 py-3 whitespace-nowrap">Foto</th>
                 <th className="px-3 py-3 whitespace-nowrap">SKU Lama</th>
                 <th className="px-3 py-3 whitespace-nowrap">SKU Baru</th>
@@ -634,7 +826,7 @@ export function ProductManager({
             <tbody className="divide-y divide-[#E2E8F0]">
               {paginatedProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="px-4 py-10 text-center text-sm text-[#475569]">
+                  <td colSpan={12} className="px-4 py-10 text-center text-sm text-[#475569]">
                     Tidak ada produk yang cocok dengan filter saat ini.
                   </td>
                 </tr>
@@ -644,15 +836,26 @@ export function ProductManager({
                     Boolean(product.source_row_note) ||
                     duplicateSkuSet.has(product.sku_baru.trim().toLowerCase());
                   const imgSrc = getProductImageSrc(product);
+                  const isSelected = selectedIds.has(product.id);
 
                   return (
                     <tr
                       key={product.id}
                       className={cn(
                         "hover:bg-[#F8FAFC]",
-                        !product.is_active && "bg-[#F8FAFC]/60 text-[#64748B]"
+                        !product.is_active && "bg-[#F8FAFC]/60 text-[#64748B]",
+                        isSelected && "bg-[#F0FDFA]/80 hover:bg-[#F0FDFA]"
                       )}
                     >
+                      <td className="w-10 px-3 py-2.5">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectOne(product.id)}
+                          aria-label={`Pilih ${product.nama_produk}`}
+                          className="h-4 w-4 rounded border-[#CBD5E1] accent-[#0F766E] cursor-pointer align-middle"
+                        />
+                      </td>
                       <td className="px-3 py-2.5">
                         {imgSrc ? (
                           <button
@@ -1070,6 +1273,62 @@ export function ProductManager({
         target={previewTarget}
         onClose={() => setPreviewTarget(null)}
       />
+
+      {/* Dialog Konfirmasi Hapus Massal Produk */}
+      <Dialog
+        open={bulkDeleteOpen}
+        onOpenChange={(open) => {
+          if (!open && !bulkDeleting) setBulkDeleteOpen(false);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              Hapus {selectedProducts.length} Produk Terpilih?
+            </DialogTitle>
+            <DialogDescription>
+              Produk berikut akan dihapus permanen beserta fotonya jika ada.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-48 space-y-1.5 overflow-y-auto rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-xs">
+            {selectedProducts.slice(0, 8).map((p) => (
+              <li key={p.id} className="flex items-baseline gap-2 text-[#0F172A]">
+                <span className="shrink-0 font-mono text-[11px] font-medium text-[#475569] tabular-nums">
+                  {p.sku_baru}
+                </span>
+                <span className="truncate">{p.nama_produk}</span>
+              </li>
+            ))}
+            {selectedProducts.length > 8 && (
+              <li className="pt-1 text-[11px] font-medium text-[#475569] tabular-nums">
+                ...dan {selectedProducts.length - 8} produk lainnya
+              </li>
+            )}
+          </ul>
+          <p className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-xs text-[#475569]">
+            Catatan: Produk yang sudah pernah dipakai pada transaksi Sales tidak akan dihapus permanen untuk menjaga riwayat laporan. Gunakan <strong>Nonaktifkan</strong> bila hanya ingin menyembunyikannya.
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setBulkDeleteOpen(false)}
+              disabled={bulkDeleting}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => void handleConfirmBulkDelete()}
+              disabled={bulkDeleting}
+            >
+              {bulkDeleting && (
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+              )}
+              Hapus Permanen ({selectedProducts.length})
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Dialog Konfirmasi Hapus Produk */}
       <Dialog
