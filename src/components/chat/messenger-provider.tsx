@@ -237,20 +237,39 @@ export function MessengerProvider({
     });
   }, []);
 
+  const showTransientNotice = useCallback((msg: string) => {
+    setCallNotice(msg);
+    window.setTimeout(() => {
+      setCallNotice((cur) => (cur === msg ? null : cur));
+    }, 5000);
+  }, []);
+
   const requestNotifPermission = useCallback(async () => {
     const result = await requestBrowserNotificationPermission();
     setNotifPermission(result);
     if (result === "granted") {
       const chatUrl = profile.role === "admin" ? "/admin/chat" : "/chat";
-      void showBrowserNotification({
+      const sent = await showBrowserNotification({
         title: "Notifikasi Chat & Telepon Aktif",
         body: "Pesan dan panggilan masuk akan muncul di notifikasi perangkat Anda.",
         tag: "notif-enabled-preview",
         url: chatUrl,
+        vibrate: [120, 60, 120],
       });
+      if (!sent.ok && sent.reason) {
+        showTransientNotice(`Notifikasi gagal ditampilkan: ${sent.reason}`);
+      } else {
+        showTransientNotice(
+          "Izin aktif! Jika banner belum muncul, cek pengaturan notifikasi Windows/HP untuk browser ini."
+        );
+      }
+    } else if (result === "denied") {
+      showTransientNotice(
+        "Izin notifikasi diblokir. Aktifkan lewat ikon pengaturan di samping URL browser."
+      );
     }
     return result;
-  }, [profile.role]);
+  }, [profile.role, showTransientNotice]);
 
   const syncCallState = useCallback((next: CallState) => {
     callStateRef.current = next;
@@ -275,13 +294,6 @@ export function MessengerProvider({
     },
     []
   );
-
-  const showTransientNotice = useCallback((msg: string) => {
-    setCallNotice(msg);
-    window.setTimeout(() => {
-      setCallNotice((cur) => (cur === msg ? null : cur));
-    }, 5000);
-  }, []);
 
   // Load contacts list (active users via secure API route)
   const refreshContacts = useCallback(async () => {
@@ -1265,7 +1277,7 @@ export function MessengerProvider({
                   body: previewText,
                   tag: `chat-group-${row.id}`,
                   url: chatUrl,
-                  vibrate: [80],
+                  vibrate: [100],
                 });
               }
             } else if (row.recipient_id === profile.id) {
@@ -1286,7 +1298,7 @@ export function MessengerProvider({
                   body: previewText,
                   tag: `chat-dm-${row.sender_id}`,
                   url: chatUrl,
-                  vibrate: [80],
+                  vibrate: [100],
                 });
               }
             }

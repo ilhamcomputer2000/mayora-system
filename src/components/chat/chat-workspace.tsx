@@ -722,6 +722,19 @@ export function ChatWorkspace() {
                       body: "Notifikasi pesan masuk muncul seperti ini di perangkat Anda.",
                       tag: "test-message-notif",
                       url: isAdmin ? "/admin/chat" : "/chat",
+                      vibrate: [100],
+                    }).then((res) => {
+                      if (!res.ok) {
+                        setChatError(
+                          `Gagal mengirim notifikasi OS: ${res.reason ?? "tidak diketahui"}`
+                        );
+                      } else {
+                        const msg = `Tes notifikasi pesan dikirim (${res.via === "sw" ? "Service Worker" : "Browser"}).`;
+                        setChatNotice(msg);
+                        window.setTimeout(() => {
+                          setChatNotice((cur) => (cur === msg ? null : cur));
+                        }, 4000);
+                      }
                     });
                   }
                 }}
@@ -744,6 +757,19 @@ export function ChatWorkspace() {
                       tag: "test-call-notif",
                       url: isAdmin ? "/admin/chat" : "/chat",
                       requireInteraction: true,
+                      vibrate: [380, 140, 380],
+                    }).then((res) => {
+                      if (!res.ok) {
+                        setChatError(
+                          `Gagal mengirim notifikasi panggilan: ${res.reason ?? "tidak diketahui"}`
+                        );
+                      } else {
+                        const msg = `Tes notifikasi panggilan dikirim (${res.via === "sw" ? "Service Worker" : "Browser"}).`;
+                        setChatNotice(msg);
+                        window.setTimeout(() => {
+                          setChatNotice((cur) => (cur === msg ? null : cur));
+                        }, 4000);
+                      }
                     });
                   }
                 }}

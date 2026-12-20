@@ -15,6 +15,12 @@ export interface ShowBrowserNotificationOptions {
   vibrate?: number[];
 }
 
+export interface ShowBrowserNotificationResult {
+  ok: boolean;
+  via?: "sw" | "window";
+  reason?: string;
+}
+
 const DEFAULT_ICON = "/logo-mayora-home.png";
 let swRegistrationPromise: Promise<ServiceWorkerRegistration | null> | null =
   null;
@@ -35,13 +41,21 @@ export function registerNotificationSW(): Promise<ServiceWorkerRegistration | nu
       .register("/sw.js", { scope: "/" })
       .then(async (reg) => {
         try {
-          await navigator.serviceWorker.ready;
+          // Tunggu SW siap maksimal 2 detik agar tidak pernah menggantung
+          await Promise.race([
+            navigator.serviceWorker.ready,
+            new Promise((resolve) => window.setTimeout(resolve, 2000)),
+          ]);
         } catch {
-          // Tetap kembalikan registrasi yang ada
+          // Gunakan registrasi yang sudah tersedia
         }
         return reg;
       })
-      .catch(() => null);
+      .catch(() => {
+        // Jangan cache kegagalan selamanya agar bisa dicoba ulang
+        swRegistrationPromise = null;
+        return null;
+      });
   }
   return swRegistrationPromise;
 }
@@ -61,19 +75,36 @@ export async function requestBrowserNotificationPermission(): Promise<BrowserNot
 
 export async function showBrowserNotification(
   options: ShowBrowserNotificationOptions
-): Promise<boolean> {
-  if (getBrowserNotificationPermission() !== "granted") {
-    return false;
+): Promise<ShowBrowserNotificationResult> {
+  const perm = getBrowserNotificationPermission();
+  if (perm === "unsupported") {
+    return {
+      ok: false,
+      reason: "Browser ini tidak mendukung notifikasi web.",
+    };
+  }
+  if (perm !== "granted") {
+    return {
+      ok: false,
+      reason:
+        perm === "denied"
+          ? "Izin notifikasi diblokir di pengaturan browser."
+          : "Izin notifikasi belum diaktifkan.",
+    };
   }
 
   const targetUrl =
     options.url ??
     (typeof window !== "undefined" ? window.location.pathname : "/");
 
-  // Utamakan Service Worker showNotification (WAJIB untuk Chrome Android & stabil di Windows Action Center)
+  let swError: string | null = null;
+
+  // Utamakan Service Worker showNotification (wajib untuk Android Chrome & stabil di Windows Action Center)
   try {
     const reg = await registerNotificationSW();
     if (reg && typeof reg.showNotification === "function") {
+      // CATATAN SPEC WEB: JANGAN set `silent: true` bersamaan dengan `vibrate` atau `renotify: true`
+      // karena akan melempar TypeError di Chrome/Edge/Android!
       const notifOptions: NotificationOptions & {
         renotify?: boolean;
         vibrate?: number[];
@@ -84,24 +115,25 @@ export async function showBrowserNotification(
         tag: options.tag,
         renotify: Boolean(options.tag),
         requireInteraction: Boolean(options.requireInteraction),
-        silent: true, // Suara sudah ditangani callSounds agar tidak double-beep
+        silent: false,
         data: { url: targetUrl },
         ...(options.vibrate ? { vibrate: options.vibrate } : {}),
       };
       await reg.showNotification(options.title, notifOptions);
-      return true;
+      return { ok: true, via: "sw" };
     }
-  } catch {
-    // Lanjut fallback ke new Notification() untuk desktop
+  } catch (err) {
+    swError = err instanceof Error ? err.message : String(err);
   }
 
+  // Fallback desktop (Chrome/Edge/Firefox Windows/macOS) jika SW belum tersedia
   try {
     const notif = new Notification(options.title, {
       body: options.body,
       icon: DEFAULT_ICON,
       tag: options.tag,
       requireInteraction: Boolean(options.requireInteraction),
-      silent: true,
+      silent: false,
     });
     notif.onclick = () => {
       try {
@@ -114,16 +146,22 @@ export async function showBrowserNotification(
       }
       notif.close();
     };
-    return true;
-  } catch {
-    return false;
+    return { ok: true, via: "window" };
+  } catch (err) {
+    const winError = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      reason: swError ? `${swError} (${winError})` : winError,
+    };
   }
 }
 
 export async function closeBrowserNotificationByTag(tag: string): Promise<void> {
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
   try {
-    const reg = await swRegistrationPromise;
+    const reg =
+      (await swRegistrationPromise) ??
+      (await navigator.serviceWorker.getRegistration("/"));
     if (!reg || typeof reg.getNotifications !== "function") return;
     const list = await reg.getNotifications({ tag });
     for (const item of list) {
