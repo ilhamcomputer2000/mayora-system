@@ -13,8 +13,10 @@ import {
   Loader2,
   MessageSquare,
   Phone,
+  PhoneIncoming,
   PhoneMissed,
   PhoneOff,
+  PhoneOutgoing,
   Reply,
   Search,
   Send,
@@ -71,6 +73,7 @@ function parseCallMeta(value: unknown): CallMeta | null {
   if (
     outcome !== "completed" &&
     outcome !== "missed" &&
+    outcome !== "cancelled" &&
     outcome !== "rejected" &&
     outcome !== "busy" &&
     outcome !== "failed"
@@ -83,6 +86,98 @@ function parseCallMeta(value: unknown): CallMeta | null {
     duration_sec:
       typeof rec.duration_sec === "number" ? rec.duration_sec : undefined,
   };
+}
+
+function formatCallDurationShort(sec: number | undefined): string {
+  if (typeof sec !== "number" || !Number.isFinite(sec)) return "";
+  const safe = Math.max(0, Math.floor(sec));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return ` (${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")})`;
+}
+
+function getCallDisplay(
+  callMeta: CallMeta | null,
+  fallbackBody: string,
+  isOutgoing: boolean
+): {
+  label: string;
+  isBad: boolean;
+  tone: "success" | "danger" | "neutral";
+  icon: "outgoing" | "incoming" | "missed" | "off";
+  actionLabel: string;
+} {
+  const actionLabel = isOutgoing ? "Telepon Lagi" : "Telepon Balik";
+  if (!callMeta) {
+    return {
+      label: fallbackBody,
+      isBad: false,
+      tone: "neutral",
+      icon: isOutgoing ? "outgoing" : "incoming",
+      actionLabel,
+    };
+  }
+
+  switch (callMeta.outcome) {
+    case "completed":
+      return {
+        label: isOutgoing
+          ? `Panggilan keluar selesai${formatCallDurationShort(callMeta.duration_sec)}`
+          : `Panggilan masuk selesai${formatCallDurationShort(callMeta.duration_sec)}`,
+        isBad: false,
+        tone: "success",
+        icon: isOutgoing ? "outgoing" : "incoming",
+        actionLabel,
+      };
+    case "cancelled":
+      return {
+        label: isOutgoing
+          ? "Panggilan dibatalkan"
+          : "Panggilan tidak terjawab",
+        isBad: !isOutgoing,
+        tone: isOutgoing ? "neutral" : "danger",
+        icon: isOutgoing ? "off" : "missed",
+        actionLabel,
+      };
+    case "missed":
+      return {
+        label: isOutgoing
+          ? "Panggilan tidak merespon"
+          : "Panggilan tidak terjawab",
+        isBad: true,
+        tone: "danger",
+        icon: isOutgoing ? "outgoing" : "missed",
+        actionLabel,
+      };
+    case "rejected":
+      return {
+        label: isOutgoing
+          ? "Panggilan ditolak"
+          : "Anda menolak panggilan",
+        isBad: true,
+        tone: "danger",
+        icon: "off",
+        actionLabel,
+      };
+    case "busy":
+      return {
+        label: isOutgoing
+          ? "Penerima sedang sibuk"
+          : "Panggilan tidak terjawab",
+        isBad: true,
+        tone: "danger",
+        icon: isOutgoing ? "off" : "missed",
+        actionLabel,
+      };
+    case "failed":
+      return {
+        label: "Panggilan gagal tersambung",
+        isBad: true,
+        tone: "danger",
+        icon: "off",
+        actionLabel,
+      };
+  }
 }
 
 function isForwardedMessage(value: unknown): boolean {
@@ -365,7 +460,7 @@ export function ChatWorkspace() {
   const loadLastPreviews = useCallback(async () => {
     const { data, error } = await supabaseRef.current
       .from("chat_messages")
-      .select("id, room_type, sender_id, recipient_id, message_type, body, is_deleted, created_at")
+      .select("id, room_type, sender_id, recipient_id, message_type, body, call_meta, is_deleted, created_at")
       .order("created_at", { ascending: false })
       .limit(250);
 
@@ -388,7 +483,11 @@ export function ChatWorkspace() {
         text: row.is_deleted
           ? "Pesan telah dihapus"
           : row.message_type === "call"
-            ? row.body
+            ? getCallDisplay(
+                parseCallMeta(row.call_meta),
+                row.body,
+                row.sender_id === currentUser.id
+              ).label
             : row.body,
         created_at: row.created_at,
       };
@@ -477,10 +576,19 @@ export function ChatWorkspace() {
             : msg.sender_id;
 
       if (evt === "INSERT" && roomKey) {
+        const previewText = msg.is_deleted
+          ? "Pesan telah dihapus"
+          : msg.message_type === "call"
+            ? getCallDisplay(
+                parseCallMeta(msg.call_meta),
+                msg.body,
+                msg.sender_id === currentUser.id
+              ).label
+            : msg.body;
         setLastPreviewByRoom((prev) => ({
           ...prev,
           [roomKey]: {
-            text: msg.is_deleted ? "Pesan telah dihapus" : msg.body,
+            text: previewText,
             created_at: msg.created_at,
           },
         }));
@@ -1155,20 +1263,18 @@ export function ChatWorkspace() {
                   ? messageMap.get(msg.reply_to_id)
                   : undefined;
 
-                // Kartu riwayat panggilan suara
+                // Kartu riwayat panggilan suara (menyesuaikan sudut pandang penelepon vs penerima)
                 if (msg.message_type === "call" && !msg.is_deleted) {
                   const callMeta = parseCallMeta(msg.call_meta);
-                  const isBad =
-                    callMeta?.outcome === "missed" ||
-                    callMeta?.outcome === "rejected" ||
-                    callMeta?.outcome === "busy" ||
-                    callMeta?.outcome === "failed";
+                  const display = getCallDisplay(callMeta, msg.body, isOwn);
                   const CallIcon =
-                    callMeta?.outcome === "missed"
+                    display.icon === "missed"
                       ? PhoneMissed
-                      : isBad
+                      : display.icon === "off"
                         ? PhoneOff
-                        : Phone;
+                        : display.icon === "outgoing"
+                          ? PhoneOutgoing
+                          : PhoneIncoming;
                   return (
                     <div key={msg.id}>
                       {showDateDivider && (
@@ -1182,13 +1288,15 @@ export function ChatWorkspace() {
                         <div
                           className={cn(
                             "flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs",
-                            isBad
+                            display.tone === "danger"
                               ? "border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]"
-                              : "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+                              : display.tone === "neutral"
+                                ? "border-[#CBD5E1] bg-[#F1F5F9] text-[#475569]"
+                                : "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
                           )}
                         >
                           <CallIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                          <span className="font-medium">{msg.body}</span>
+                          <span className="font-medium">{display.label}</span>
                           <span className="font-mono text-[10px] opacity-80 tabular-nums">
                             {formatTimeWIB(msg.created_at)}
                           </span>
@@ -1199,7 +1307,7 @@ export function ChatWorkspace() {
                               disabled={callState !== "idle"}
                               className="ml-1 rounded border border-current/30 bg-white px-2 py-0.5 text-[10px] font-semibold hover:opacity-80 disabled:opacity-40 cursor-pointer"
                             >
-                              Telepon Balik
+                              {display.actionLabel}
                             </button>
                           )}
                         </div>

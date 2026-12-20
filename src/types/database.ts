@@ -16,7 +16,13 @@ export type UserRole = "user" | "admin";
 export type TransactionType = "penjualan" | "permintaan_barang";
 export type ChatRoomType = "group" | "direct";
 export type ChatMessageType = "text" | "call";
-export type CallOutcome = "completed" | "missed" | "rejected" | "busy" | "failed";
+export type CallOutcome =
+  | "completed"
+  | "missed"
+  | "cancelled"
+  | "rejected"
+  | "busy"
+  | "failed";
 
 export interface CallMeta {
   call_id: string;

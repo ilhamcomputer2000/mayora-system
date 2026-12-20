@@ -430,6 +430,7 @@ export function MessengerProvider({
       const labelMap: Record<CallOutcome, string> = {
         completed: `Panggilan suara selesai (${formatDuration(durationSec ?? 0)})`,
         missed: "Panggilan suara tidak terjawab",
+        cancelled: "Panggilan dibatalkan",
         rejected: "Panggilan suara ditolak",
         busy: "Penerima sedang dalam panggilan lain",
         failed: "Panggilan suara gagal tersambung",
@@ -1049,7 +1050,11 @@ export function MessengerProvider({
     if (call.direction === "outgoing") {
       await persistCallRecord(
         call,
-        connectedAtRef.current ? "completed" : "missed",
+        connectedAtRef.current
+          ? "completed"
+          : wasCalling
+            ? "cancelled"
+            : "missed",
         dur
       );
     }
