@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   Activity,
   ClipboardList,
@@ -10,6 +11,7 @@ import {
   Package,
   Users,
 } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { SignOutButton } from "@/components/layout/sign-out-button";
 import { cn } from "@/lib/utils";
@@ -22,6 +24,10 @@ const NAV_ITEMS = [
   { href: "/admin/users", label: "Akun Sales", icon: Users, exact: false },
 ];
 
+function getTrxSeenKey(userId: string) {
+  return `mayora_admin_trx_seen_${userId}`;
+}
+
 export function AdminShell({
   profile,
   children,
@@ -30,6 +36,111 @@ export function AdminShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const instanceId = useId();
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [newSalesCount, setNewSalesCount] = useState(0);
+  const [newRequestCount, setNewRequestCount] = useState(0);
+
+  const isOnLiveTrx = pathname === "/admin";
+
+  const fetchUnreadCounts = useCallback(async () => {
+    let lastSeenIso: string | null = null;
+    try {
+      const stored = window.localStorage.getItem(getTrxSeenKey(profile.id));
+      if (stored && !Number.isNaN(new Date(stored).getTime())) {
+        lastSeenIso = stored;
+      } else {
+        // Kunjungan pertama: mulai hitung dari sekarang agar tidak membanjiri data lama
+        lastSeenIso = new Date().toISOString();
+        window.localStorage.setItem(getTrxSeenKey(profile.id), lastSeenIso);
+      }
+    } catch {
+      return;
+    }
+
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from("transactions")
+      .select("type")
+      .gt("created_at", lastSeenIso);
+
+    if (error || !data) return;
+
+    let sales = 0;
+    let requests = 0;
+    for (const row of data) {
+      if (row.type === "penjualan") sales += 1;
+      else if (row.type === "permintaan_barang") requests += 1;
+    }
+    setNewSalesCount(sales);
+    setNewRequestCount(requests);
+  }, [profile.id]);
+
+  // Saat Admin membuka /admin: tandai sudah dibaca & nol-kan badge
+  useEffect(() => {
+    let active = true;
+    async function syncByRoute() {
+      if (isOnLiveTrx) {
+        try {
+          window.localStorage.setItem(
+            getTrxSeenKey(profile.id),
+            new Date().toISOString()
+          );
+        } catch {
+          // Abaikan error localStorage (mis. private mode)
+        }
+        if (active) {
+          setNewSalesCount(0);
+          setNewRequestCount(0);
+        }
+        return;
+      }
+      await fetchUnreadCounts();
+    }
+    void syncByRoute();
+    return () => {
+      active = false;
+    };
+  }, [isOnLiveTrx, profile.id, fetchUnreadCounts]);
+
+  // Realtime: pantau transaksi baru masuk saat Admin di halaman lain
+  useEffect(() => {
+    const supabase = createClient();
+    const channelName = `admin-nav-badge-${profile.id}-${instanceId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "transactions" },
+        () => {
+          if (debounceRef.current) clearTimeout(debounceRef.current);
+          debounceRef.current = setTimeout(() => {
+            if (isOnLiveTrx) {
+              try {
+                window.localStorage.setItem(
+                  getTrxSeenKey(profile.id),
+                  new Date().toISOString()
+                );
+              } catch {
+                // Abaikan error localStorage
+              }
+              setNewSalesCount(0);
+              setNewRequestCount(0);
+              return;
+            }
+            void fetchUnreadCounts();
+          }, 250);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      void supabase.removeChannel(channel);
+    };
+  }, [profile.id, instanceId, isOnLiveTrx, fetchUnreadCounts]);
+
   const currentNav =
     NAV_ITEMS.find((item) =>
       item.exact ? pathname === item.href : pathname.startsWith(item.href)
@@ -62,19 +173,46 @@ export function AdminShell({
               ? pathname === item.href
               : pathname.startsWith(item.href);
             const Icon = item.icon;
+            const showTrxBadges =
+              item.href === "/admin" && (newSalesCount > 0 || newRequestCount > 0);
             return (
               <Link
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "pressable flex h-10 items-center gap-2.5 rounded-md px-3 text-sm font-medium",
+                  "pressable flex h-10 items-center justify-between gap-2 rounded-md px-3 text-sm font-medium",
                   active
                     ? "bg-[#F0FDFA] text-[#0F766E] border border-[#99F6E4]"
                     : "border border-transparent text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
                 )}
               >
-                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                {item.label}
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {showTrxBadges && (
+                  <span
+                    className="flex shrink-0 items-center gap-1"
+                    aria-label={`${newSalesCount} penjualan baru, ${newRequestCount} permintaan barang baru`}
+                  >
+                    {newSalesCount > 0 && (
+                      <span
+                        title={`${newSalesCount} Penjualan baru`}
+                        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#15803D] px-1.5 font-mono text-[10px] font-bold leading-none text-white tabular-nums"
+                      >
+                        {newSalesCount > 99 ? "99+" : newSalesCount}
+                      </span>
+                    )}
+                    {newRequestCount > 0 && (
+                      <span
+                        title={`${newRequestCount} Permintaan Barang baru`}
+                        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#BE123C] px-1.5 font-mono text-[10px] font-bold leading-none text-white tabular-nums"
+                      >
+                        {newRequestCount > 99 ? "99+" : newRequestCount}
+                      </span>
+                    )}
+                  </span>
+                )}
               </Link>
             );
           })}
@@ -141,6 +279,8 @@ export function AdminShell({
                 ? pathname === item.href
                 : pathname.startsWith(item.href);
               const Icon = item.icon;
+              const showTrxBadges =
+                item.href === "/admin" && (newSalesCount > 0 || newRequestCount > 0);
               return (
                 <Link
                   key={item.href}
@@ -153,7 +293,21 @@ export function AdminShell({
                   )}
                 >
                   <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  {item.label}
+                  <span>{item.label}</span>
+                  {showTrxBadges && (
+                    <span className="flex items-center gap-1">
+                      {newSalesCount > 0 && (
+                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#15803D] px-1 font-mono text-[10px] font-bold leading-none text-white tabular-nums">
+                          {newSalesCount > 99 ? "99+" : newSalesCount}
+                        </span>
+                      )}
+                      {newRequestCount > 0 && (
+                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#BE123C] px-1 font-mono text-[10px] font-bold leading-none text-white tabular-nums">
+                          {newRequestCount > 99 ? "99+" : newRequestCount}
+                        </span>
+                      )}
+                    </span>
+                  )}
                 </Link>
               );
             })}
