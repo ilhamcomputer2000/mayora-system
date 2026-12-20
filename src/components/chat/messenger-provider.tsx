@@ -69,6 +69,9 @@ interface MessengerContextValue {
   groupUnread: number;
   markDirectRead: (peerId: string) => Promise<void>;
   markGroupRead: () => void;
+  setActiveRoomKey: (roomKey: string | null) => void;
+  soundEnabled: boolean;
+  toggleSound: () => void;
   schemaMissing: boolean;
   setSchemaMissing: (missing: boolean) => void;
   registerMessageListener: (
@@ -166,6 +169,7 @@ export function MessengerProvider({
   const [unreadBySender, setUnreadBySender] = useState<Record<string, number>>({});
   const [groupUnread, setGroupUnread] = useState(0);
   const [schemaMissing, setSchemaMissing] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
 
   // Call state
   const [callState, setCallState] = useState<CallState>("idle");
@@ -194,9 +198,27 @@ export function MessengerProvider({
   const restartAttemptsRef = useRef(0);
   const connectedAtRef = useRef<number | null>(null);
   const activePeerSeenRef = useRef<string | null>(null);
+  const activeRoomKeyRef = useRef<string | null>(null);
   const messageListenersRef = useRef<
     Set<(event: "INSERT" | "UPDATE" | "DELETE", msg: ChatMessage) => void>
   >(new Set());
+
+  const setActiveRoomKey = useCallback((roomKey: string | null) => {
+    activeRoomKeyRef.current = roomKey;
+    activePeerSeenRef.current =
+      roomKey && roomKey !== "group" ? roomKey : null;
+  }, []);
+
+  const toggleSound = useCallback(() => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      callSounds.setEnabled(next);
+      if (next) {
+        callSounds.playMessageChime();
+      }
+      return next;
+    });
+  }, []);
 
   const syncCallState = useCallback((next: CallState) => {
     callStateRef.current = next;
@@ -1014,13 +1036,20 @@ export function MessengerProvider({
       .catch(() => {});
   }, []);
 
-  // Init contacts + unread counts
+  // Init contacts + unread counts + audio auto-unlock
   useEffect(() => {
+    callSounds.bindAutoUnlock();
+    const prefTimer = window.setTimeout(() => {
+      setSoundEnabled(callSounds.isEnabled());
+    }, 0);
     const t = window.setTimeout(() => {
       void refreshContacts();
       void refreshUnreadCounts();
     }, 100);
-    return () => window.clearTimeout(t);
+    return () => {
+      window.clearTimeout(prefTimer);
+      window.clearTimeout(t);
+    };
   }, [refreshContacts, refreshUnreadCounts]);
 
   // Catat heartbeat last_seen_at (awal, tiap 2 menit saat aktif, dan saat tab disembunyikan/ditutup)
@@ -1164,23 +1193,34 @@ export function MessengerProvider({
               typeof window !== "undefined" &&
               (window.location.pathname === "/chat" ||
                 window.location.pathname === "/admin/chat");
+            const isTabVisible =
+              typeof document !== "undefined" &&
+              document.visibilityState === "visible";
 
             if (row.room_type === "group") {
-              if (!onChatPage) {
+              const viewingGroup =
+                onChatPage &&
+                isTabVisible &&
+                activeRoomKeyRef.current === "group";
+              if (!onChatPage || activeRoomKeyRef.current !== "group") {
                 setGroupUnread((prev) => prev + 1);
+              }
+              if (!viewingGroup && row.message_type === "text") {
                 callSounds.playMessageChime();
               }
             } else if (row.recipient_id === profile.id) {
-              const isViewingPeer =
-                onChatPage && activePeerSeenRef.current === row.sender_id;
-              if (!isViewingPeer) {
+              const viewingPeer =
+                onChatPage &&
+                isTabVisible &&
+                activeRoomKeyRef.current === row.sender_id;
+              if (!onChatPage || activeRoomKeyRef.current !== row.sender_id) {
                 setUnreadBySender((prev) => ({
                   ...prev,
                   [row.sender_id]: (prev[row.sender_id] ?? 0) + 1,
                 }));
-                if (row.message_type === "text") {
-                  callSounds.playMessageChime();
-                }
+              }
+              if (!viewingPeer && row.message_type === "text") {
+                callSounds.playMessageChime();
               }
             }
           } else if (evt === "UPDATE" || evt === "DELETE") {
@@ -1228,6 +1268,9 @@ export function MessengerProvider({
       groupUnread,
       markDirectRead,
       markGroupRead,
+      setActiveRoomKey,
+      soundEnabled,
+      toggleSound,
       schemaMissing,
       setSchemaMissing,
       registerMessageListener,
@@ -1259,6 +1302,9 @@ export function MessengerProvider({
       groupUnread,
       markDirectRead,
       markGroupRead,
+      setActiveRoomKey,
+      soundEnabled,
+      toggleSound,
       schemaMissing,
       registerMessageListener,
       callState,

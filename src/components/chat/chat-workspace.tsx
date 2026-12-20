@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  BellRing,
   Check,
   CheckCheck,
   Forward,
@@ -17,12 +18,15 @@ import {
   Send,
   Trash2,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import {
   isMissingChatTableError,
   useMessenger,
 } from "@/components/chat/messenger-provider";
+import { callSounds } from "@/lib/call-sounds";
 import {
   formatDateID,
   formatDateTimeWIB,
@@ -94,6 +98,9 @@ export function ChatWorkspace() {
     groupUnread,
     markDirectRead,
     markGroupRead,
+    setActiveRoomKey,
+    soundEnabled,
+    toggleSound,
     schemaMissing,
     setSchemaMissing,
     registerMessageListener,
@@ -435,6 +442,16 @@ export function ChatWorkspace() {
     [currentUser.id, markDirectRead, markGroupRead, setSchemaMissing]
   );
 
+  // Beritahu MessengerProvider room mana yang sedang aktif (agar suara notif akurat)
+  useEffect(() => {
+    setActiveRoomKey(
+      selectedRoom.type === "group" ? "group" : selectedRoom.peer.id
+    );
+    return () => {
+      setActiveRoomKey(null);
+    };
+  }, [selectedRoom, setActiveRoomKey]);
+
   // Muat pesan & preview saat room berubah
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -607,7 +624,7 @@ export function ChatWorkspace() {
   return (
     <div className="space-y-4">
       {/* Header Judul */}
-      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-semibold text-[#0F172A]">
@@ -621,6 +638,59 @@ export function ChatWorkspace() {
           <p className="mt-0.5 text-xs text-[#475569]">
             Komunikasi langsung &amp; panggilan suara antar semua akun Admin dan Sales.
           </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 px-2.5 text-xs"
+            onClick={toggleSound}
+            title={
+              soundEnabled
+                ? "Suara notifikasi & bell aktif (klik untuk senyapkan)"
+                : "Suara disenyapkan (klik untuk aktifkan)"
+            }
+          >
+            {soundEnabled ? (
+              <>
+                <Volume2 className="h-3.5 w-3.5 text-[#0F766E]" strokeWidth={1.75} />
+                Suara Aktif
+              </>
+            ) : (
+              <>
+                <VolumeX className="h-3.5 w-3.5 text-[#64748B]" strokeWidth={1.75} />
+                Suara Mati
+              </>
+            )}
+          </Button>
+          {soundEnabled && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9 px-2.5 text-xs"
+                onClick={() => callSounds.playMessageChime()}
+                title="Tes suara notifikasi pesan baru"
+              >
+                <BellRing className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Tes Pesan
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9 px-2.5 text-xs"
+                onClick={() => callSounds.playRingtonePreview()}
+                title="Tes suara bell telepon masuk"
+              >
+                <Phone className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Tes Bell
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
