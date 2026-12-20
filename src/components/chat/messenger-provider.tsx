@@ -410,6 +410,10 @@ export function MessengerProvider({
       // Abaikan error localStorage
     }
     setGroupUnread(0);
+    // Catat ke chat_message_reads (diabaikan diam-diam jika migrasi 0012 belum dijalankan)
+    void Promise.resolve(
+      supabaseRef.current.rpc("mark_group_messages_read")
+    ).catch(() => {});
   }, [profile.id]);
 
   const persistCallRecord = useCallback(

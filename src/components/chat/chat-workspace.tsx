@@ -10,6 +10,7 @@ import {
   Check,
   CheckCheck,
   Forward,
+  Info,
   Loader2,
   MessageSquare,
   Phone,
@@ -51,7 +52,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import type { CallMeta, ChatContact, ChatMessage, Json } from "@/types/database";
+import type {
+  CallMeta,
+  ChatContact,
+  ChatMessage,
+  ChatMessageRead,
+  Json,
+} from "@/types/database";
 
 type SelectedRoom =
   | { type: "group" }
@@ -185,6 +192,18 @@ function isForwardedMessage(value: unknown): boolean {
   return (value as Record<string, unknown>).forwarded === true;
 }
 
+function isMissingReadsTableError(
+  err: { code?: string; message?: string } | null
+): boolean {
+  if (!err) return false;
+  if (err.code === "42P01" || err.code === "PGRST205") return true;
+  const msg = (err.message ?? "").toLowerCase();
+  return (
+    msg.includes("chat_message_reads") &&
+    (msg.includes("does not exist") || msg.includes("not found"))
+  );
+}
+
 export function ChatWorkspace() {
   const {
     currentUser,
@@ -238,6 +257,11 @@ export function ChatWorkspace() {
   );
   const [forwarding, setForwarding] = useState(false);
   const [forwardError, setForwardError] = useState<string | null>(null);
+  const [groupReadsByMsg, setGroupReadsByMsg] = useState<
+    Record<string, ChatMessageRead[]>
+  >({});
+  const [readsSchemaMissing, setReadsSchemaMissing] = useState(false);
+  const [infoMsg, setInfoMsg] = useState<ChatMessage | null>(null);
   const [nowMs, setNowMs] = useState<number>(0);
 
   // Perbarui jam lokal tiap 30 detik agar label "X menit lalu" bergerak otomatis
@@ -495,6 +519,33 @@ export function ChatWorkspace() {
     setLastPreviewByRoom(previews);
   }, [currentUser.id, setSchemaMissing]);
 
+  const loadGroupReads = useCallback(async (messageIds: string[]) => {
+    if (messageIds.length === 0) {
+      setGroupReadsByMsg({});
+      return;
+    }
+    const { data, error } = await supabaseRef.current
+      .from("chat_message_reads")
+      .select("message_id, user_id, read_at")
+      .in("message_id", messageIds)
+      .order("read_at", { ascending: true });
+
+    if (isMissingReadsTableError(error)) {
+      setReadsSchemaMissing(true);
+      setGroupReadsByMsg({});
+      return;
+    }
+    if (error || !data) return;
+
+    setReadsSchemaMissing(false);
+    const grouped: Record<string, ChatMessageRead[]> = {};
+    for (const row of data as ChatMessageRead[]) {
+      if (!grouped[row.message_id]) grouped[row.message_id] = [];
+      grouped[row.message_id].push(row);
+    }
+    setGroupReadsByMsg(grouped);
+  }, []);
+
   const loadRoomMessages = useCallback(
     async (room: SelectedRoom) => {
       setLoadingMessages(true);
@@ -539,12 +590,44 @@ export function ChatWorkspace() {
 
       if (room.type === "group") {
         markGroupRead();
+        void loadGroupReads(sorted.map((m) => m.id));
       } else {
+        setGroupReadsByMsg({});
         void markDirectRead(room.peer.id);
       }
     },
-    [currentUser.id, markDirectRead, markGroupRead, setSchemaMissing]
+    [currentUser.id, loadGroupReads, markDirectRead, markGroupRead, setSchemaMissing]
   );
+
+  // Realtime: pantau siapa saja yang baru membaca pesan di Grup Semua Tim
+  useEffect(() => {
+    if (selectedRoom.type !== "group") return;
+    const supabase = supabaseRef.current;
+    const channel = supabase
+      .channel(`chat-group-reads-${currentUser.id}`)
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "chat_message_reads" },
+        (payload) => {
+          const row = payload.new as ChatMessageRead | undefined;
+          if (!row?.message_id || !row?.user_id) return;
+          setReadsSchemaMissing(false);
+          setGroupReadsByMsg((prev) => {
+            const existing = prev[row.message_id] ?? [];
+            if (existing.some((r) => r.user_id === row.user_id)) return prev;
+            return {
+              ...prev,
+              [row.message_id]: [...existing, row],
+            };
+          });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [currentUser.id, selectedRoom.type]);
 
   // Beritahu MessengerProvider room mana yang sedang aktif (agar suara notif akurat)
   useEffect(() => {
@@ -1404,30 +1487,87 @@ export function ChatWorkspace() {
                                 : "text-[#64748B]"
                           )}
                         >
-                          <span>
+                          <span title={formatDateTimeWIB(msg.created_at)}>
                             {formatTimeWIB(msg.created_at).replace(" WIB", "")}
                           </span>
                           {isOwn &&
                             selectedRoom.type === "direct" &&
-                            !msg.is_deleted &&
-                            (msg.read_at ? (
-                              <CheckCheck
-                                className="h-3.5 w-3.5"
-                                strokeWidth={2}
-                                aria-label="Dibaca"
-                              />
-                            ) : (
-                              <Check
-                                className="h-3.5 w-3.5 opacity-80"
-                                strokeWidth={2}
-                                aria-label="Terkirim"
-                              />
-                            ))}
+                            !msg.is_deleted && (
+                              <button
+                                type="button"
+                                onClick={() => setInfoMsg(msg)}
+                                title={
+                                  msg.read_at
+                                    ? `Dibaca: ${formatDateTimeWIB(msg.read_at)} (klik untuk detail)`
+                                    : "Terkirim · Belum dibaca (klik untuk detail)"
+                                }
+                                aria-label="Lihat detail waktu baca"
+                                className="inline-flex items-center hover:opacity-100 cursor-pointer"
+                              >
+                                {msg.read_at ? (
+                                  <CheckCheck
+                                    className="h-3.5 w-3.5"
+                                    strokeWidth={2}
+                                  />
+                                ) : (
+                                  <Check
+                                    className="h-3.5 w-3.5 opacity-80"
+                                    strokeWidth={2}
+                                  />
+                                )}
+                              </button>
+                            )}
+                          {isOwn &&
+                            selectedRoom.type === "group" &&
+                            !msg.is_deleted && (() => {
+                              const readerCount = (
+                                groupReadsByMsg[msg.id] ?? []
+                              ).filter((r) => r.user_id !== msg.sender_id).length;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => setInfoMsg(msg)}
+                                  title={
+                                    readerCount > 0
+                                      ? `Dibaca oleh ${readerCount} anggota (klik untuk lihat daftar & waktu)`
+                                      : "Belum ada yang membaca (klik untuk info)"
+                                  }
+                                  aria-label="Lihat siapa saja yang membaca pesan"
+                                  className="inline-flex items-center gap-0.5 hover:opacity-100 cursor-pointer"
+                                >
+                                  {readerCount > 0 ? (
+                                    <>
+                                      <CheckCheck
+                                        className="h-3.5 w-3.5"
+                                        strokeWidth={2}
+                                      />
+                                      <span className="text-[9px] font-semibold">
+                                        {readerCount}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <Check
+                                      className="h-3.5 w-3.5 opacity-80"
+                                      strokeWidth={2}
+                                    />
+                                  )}
+                                </button>
+                              );
+                            })()}
                         </div>
                       </div>
 
                       {!msg.is_deleted && (
                         <div className="flex items-center gap-0.5 opacity-100 md:opacity-0 md:transition-opacity md:group-hover:opacity-100">
+                          <button
+                            type="button"
+                            onClick={() => setInfoMsg(msg)}
+                            title="Info & status baca pesan"
+                            aria-label="Info & status baca pesan"
+                            className="flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F766E] cursor-pointer"
+                          >
+                            <Info className="h-3 w-3" strokeWidth={1.75} />
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -1769,6 +1909,241 @@ export function ChatWorkspace() {
               </div>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Info Pesan (siapa saja yang membaca + tanggal, bulan, tahun, & jam WIB) */}
+      <Dialog
+        open={infoMsg !== null}
+        onOpenChange={(open) => {
+          if (!open) setInfoMsg(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          {infoMsg && (() => {
+            const liveMsg = messageMap.get(infoMsg.id) ?? infoMsg;
+            const infoSender = contactMap.get(liveMsg.sender_id);
+            const isGroupInfo = liveMsg.room_type === "group";
+            const rawReads = isGroupInfo
+              ? (groupReadsByMsg[liveMsg.id] ?? []).filter(
+                  (r) => r.user_id !== liveMsg.sender_id
+                )
+              : [];
+            const sortedReads = [...rawReads].sort(
+              (a, b) =>
+                new Date(b.read_at).getTime() - new Date(a.read_at).getTime()
+            );
+            const readUserIds = new Set(sortedReads.map((r) => r.user_id));
+            const allGroupMembers = [
+              {
+                id: currentUser.id,
+                full_name: currentUser.full_name,
+                role: currentUser.role,
+              },
+              ...contacts,
+            ].filter((m) => m.id !== liveMsg.sender_id);
+            const unreadMembers = allGroupMembers
+              .filter((m) => !readUserIds.has(m.id))
+              .sort((a, b) => a.full_name.localeCompare(b.full_name));
+
+            const dmRecipient =
+              !isGroupInfo && liveMsg.recipient_id
+                ? contactMap.get(liveMsg.recipient_id)
+                : null;
+
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2">
+                    <Info className="h-4 w-4 text-[#0F766E]" strokeWidth={1.75} />
+                    Info Pesan
+                  </DialogTitle>
+                  <DialogDescription className="tabular-nums">
+                    {isGroupInfo
+                      ? "Daftar anggota Grup Semua Tim yang sudah & belum membaca pesan."
+                      : "Detail waktu pengiriman dan waktu pesan dilihat."}
+                  </DialogDescription>
+                </DialogHeader>
+
+                <div className="space-y-3 text-xs">
+                  {/* Preview Pesan */}
+                  <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-[#64748B]">
+                      <span className="font-semibold text-[#0F172A]">
+                        {infoSender?.full_name ?? "Pengguna"}
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        {formatDateTimeWIB(liveMsg.created_at)}
+                      </span>
+                    </div>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-[#0F172A]">
+                      {liveMsg.is_deleted ? "Pesan telah dihapus" : liveMsg.body}
+                    </p>
+                  </div>
+
+                  {/* Detail untuk Chat Pribadi (DM) */}
+                  {!isGroupInfo && (
+                    <div className="space-y-2 rounded-md border border-[#E2E8F0] bg-white p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-[#64748B]">Dikirim</span>
+                        <span className="font-mono font-medium text-[#0F172A] tabular-nums">
+                          {formatDateTimeWIB(liveMsg.created_at)}
+                        </span>
+                      </div>
+                      <div className="flex items-start justify-between gap-2 border-t border-[#E2E8F0] pt-2">
+                        <span className="flex items-center gap-1 text-[#64748B]">
+                          {liveMsg.read_at ? (
+                            <CheckCheck
+                              className="h-3.5 w-3.5 text-[#0F766E]"
+                              strokeWidth={2}
+                            />
+                          ) : (
+                            <Check
+                              className="h-3.5 w-3.5 text-[#64748B]"
+                              strokeWidth={2}
+                            />
+                          )}
+                          {liveMsg.sender_id === currentUser.id
+                            ? "Terakhir dilihat"
+                            : "Anda baca pada"}
+                        </span>
+                        <div className="text-right">
+                          {liveMsg.read_at ? (
+                            <>
+                              <p className="font-mono font-medium text-[#15803D] tabular-nums">
+                                {formatDateTimeWIB(liveMsg.read_at)}
+                              </p>
+                              {nowMs > 0 && (
+                                <p className="text-[10px] text-[#64748B]">
+                                  {formatLastSeenID(liveMsg.read_at, nowMs)}
+                                </p>
+                              )}
+                            </>
+                          ) : (
+                            <p className="font-medium text-[#64748B]">
+                              Belum dibaca
+                              {dmRecipient ? ` oleh ${dmRecipient.full_name}` : ""}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Detail untuk Grup Semua Tim */}
+                  {isGroupInfo && readsSchemaMissing && (
+                    <div className="flex items-start gap-2 rounded-md border border-[#FDE68A] bg-[#FFFBEB] p-3 text-[#92400E]">
+                      <AlertTriangle
+                        className="mt-0.5 h-4 w-4 shrink-0"
+                        strokeWidth={1.75}
+                      />
+                      <p>
+                        Tabel pencatatan pembaca grup belum aktif. Admin perlu menjalankan file migrasi{" "}
+                        <code className="rounded bg-white/80 px-1 py-0.5 font-mono text-[10px]">
+                          supabase/migrations/0012_chat_message_reads.sql
+                        </code>{" "}
+                        di <strong>Supabase Dashboard → SQL Editor</strong>.
+                      </p>
+                    </div>
+                  )}
+
+                  {isGroupInfo && !readsSchemaMissing && (
+                    <div className="max-h-72 space-y-3 overflow-y-auto pr-0.5">
+                      <div>
+                        <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#15803D]">
+                          <CheckCheck className="h-3.5 w-3.5" strokeWidth={2} />
+                          Dibaca oleh ({sortedReads.length})
+                        </p>
+                        {sortedReads.length === 0 ? (
+                          <p className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 text-center text-[11px] text-[#64748B]">
+                            Belum ada anggota lain yang membaca pesan ini.
+                          </p>
+                        ) : (
+                          <ul className="divide-y divide-[#E2E8F0] rounded-md border border-[#E2E8F0] bg-white">
+                            {sortedReads.map((item) => {
+                              const reader = contactMap.get(item.user_id);
+                              return (
+                                <li
+                                  key={item.user_id}
+                                  className="flex items-center justify-between gap-2 px-3 py-2"
+                                >
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] text-[10px] font-semibold text-[#0F172A]">
+                                      {getInitials(reader?.full_name ?? "?")}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p className="truncate font-medium text-[#0F172A]">
+                                        {reader?.full_name ?? "Pengguna"}
+                                      </p>
+                                      <p className="text-[10px] text-[#64748B]">
+                                        {reader?.role === "admin"
+                                          ? "Admin"
+                                          : "Sales"}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <div className="shrink-0 text-right">
+                                    <p className="font-mono text-[10px] font-medium text-[#0F172A] tabular-nums">
+                                      {formatDateTimeWIB(item.read_at)}
+                                    </p>
+                                    {nowMs > 0 && (
+                                      <p className="text-[10px] text-[#64748B]">
+                                        {formatLastSeenID(item.read_at, nowMs)}
+                                      </p>
+                                    )}
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </div>
+
+                      <div>
+                        <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#64748B]">
+                          <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                          Belum membaca ({unreadMembers.length})
+                        </p>
+                        {unreadMembers.length === 0 ? (
+                          <p className="rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-3 py-2 text-center text-[11px] font-medium text-[#15803D]">
+                            Semua anggota sudah membaca pesan ini.
+                          </p>
+                        ) : (
+                          <ul className="divide-y divide-[#E2E8F0] rounded-md border border-[#E2E8F0] bg-white">
+                            {unreadMembers.map((member) => (
+                              <li
+                                key={member.id}
+                                className="flex items-center justify-between gap-2 px-3 py-1.5"
+                              >
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] text-[9px] font-semibold text-[#475569]">
+                                    {getInitials(member.full_name)}
+                                  </div>
+                                  <span className="truncate text-[#475569]">
+                                    {member.full_name}
+                                  </span>
+                                </div>
+                                <Badge
+                                  variant={
+                                    member.role === "admin"
+                                      ? "sales"
+                                      : "neutral"
+                                  }
+                                  className="px-1.5 py-0 text-[9px]"
+                                >
+                                  {member.role === "admin" ? "Admin" : "Sales"}
+                                </Badge>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
+            );
+          })()}
         </DialogContent>
       </Dialog>
     </div>

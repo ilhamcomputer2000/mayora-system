@@ -337,6 +337,39 @@ export type Database = {
           },
         ];
       };
+      chat_message_reads: {
+        Row: {
+          message_id: string;
+          user_id: string;
+          read_at: string;
+        };
+        Insert: {
+          message_id: string;
+          user_id: string;
+          read_at?: string;
+        };
+        Update: {
+          message_id?: string;
+          user_id?: string;
+          read_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "chat_message_reads_message_id_fkey";
+            columns: ["message_id"];
+            isOneToOne: false;
+            referencedRelation: "chat_messages";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "chat_message_reads_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -382,6 +415,10 @@ export type Database = {
         };
         Returns: number;
       };
+      mark_group_messages_read: {
+        Args: Record<string, never>;
+        Returns: number;
+      };
       soft_delete_chat_message: {
         Args: {
           p_message_id: string;
@@ -400,6 +437,7 @@ export type Transaction = Database["public"]["Tables"]["transactions"]["Row"];
 export type TransactionItem = Database["public"]["Tables"]["transaction_items"]["Row"];
 export type AuditLog = Database["public"]["Tables"]["audit_logs"]["Row"];
 export type ChatMessage = Database["public"]["Tables"]["chat_messages"]["Row"];
+export type ChatMessageRead = Database["public"]["Tables"]["chat_message_reads"]["Row"];
 
 export type TransactionWithItems = Transaction & {
   transaction_items: TransactionItem[];
