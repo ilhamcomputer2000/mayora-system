@@ -1,0 +1,1013 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  CheckCheck,
+  Loader2,
+  MessageSquare,
+  Phone,
+  PhoneMissed,
+  PhoneOff,
+  Reply,
+  Search,
+  Send,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
+import {
+  isMissingChatTableError,
+  useMessenger,
+} from "@/components/chat/messenger-provider";
+import { formatDateID, formatTimeWIB, toDateWIB } from "@/lib/date";
+import { createClient } from "@/lib/supabase/client";
+import { cn, normalizeSearch } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import type { CallMeta, ChatContact, ChatMessage } from "@/types/database";
+
+type SelectedRoom =
+  | { type: "group" }
+  | { type: "direct"; peer: ChatContact };
+
+type RoleFilter = "all" | "admin" | "user";
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] ?? ""}${parts[1][0] ?? ""}`.toUpperCase();
+}
+
+function parseCallMeta(value: unknown): CallMeta | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const rec = value as Record<string, unknown>;
+  const outcome = rec.outcome;
+  if (
+    outcome !== "completed" &&
+    outcome !== "missed" &&
+    outcome !== "rejected" &&
+    outcome !== "busy" &&
+    outcome !== "failed"
+  ) {
+    return null;
+  }
+  return {
+    call_id: typeof rec.call_id === "string" ? rec.call_id : "",
+    outcome,
+    duration_sec:
+      typeof rec.duration_sec === "number" ? rec.duration_sec : undefined,
+  };
+}
+
+export function ChatWorkspace() {
+  const {
+    currentUser,
+    contacts,
+    contactsLoading,
+    onlineUserIds,
+    unreadBySender,
+    groupUnread,
+    markDirectRead,
+    markGroupRead,
+    schemaMissing,
+    setSchemaMissing,
+    registerMessageListener,
+    callState,
+    startCall,
+  } = useMessenger();
+
+  const supabaseRef = useRef(createClient());
+  const isAdmin = currentUser.role === "admin";
+
+  const [selectedRoom, setSelectedRoom] = useState<SelectedRoom>({
+    type: "group",
+  });
+  const [mobileShowThread, setMobileShowThread] = useState(false);
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
+  const [contactSearch, setContactSearch] = useState("");
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState(true);
+  const [lastPreviewByRoom, setLastPreviewByRoom] = useState<
+    Record<string, { text: string; created_at: string }>
+  >({});
+
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
+
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const contactMap = useMemo(() => {
+    const map = new Map<string, ChatContact>();
+    map.set(currentUser.id, {
+      id: currentUser.id,
+      full_name: currentUser.full_name,
+      role: currentUser.role,
+    });
+    for (const c of contacts) map.set(c.id, c);
+    return map;
+  }, [contacts, currentUser.full_name, currentUser.id, currentUser.role]);
+
+  const messageMap = useMemo(() => {
+    const map = new Map<string, ChatMessage>();
+    for (const m of messages) map.set(m.id, m);
+    return map;
+  }, [messages]);
+
+  const filteredContacts = useMemo(() => {
+    const q = normalizeSearch(contactSearch);
+    return contacts
+      .filter((c) => {
+        if (roleFilter !== "all" && c.role !== roleFilter) return false;
+        if (!q) return true;
+        return (
+          normalizeSearch(c.full_name).includes(q) ||
+          normalizeSearch(c.role === "admin" ? "admin" : "sales").includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const aUnread = unreadBySender[a.id] ?? 0;
+        const bUnread = unreadBySender[b.id] ?? 0;
+        if (aUnread !== bUnread) return bUnread - aUnread;
+        const aOnline = onlineUserIds.has(a.id) ? 1 : 0;
+        const bOnline = onlineUserIds.has(b.id) ? 1 : 0;
+        if (aOnline !== bOnline) return bOnline - aOnline;
+        return a.full_name.localeCompare(b.full_name);
+      });
+  }, [contacts, contactSearch, roleFilter, unreadBySender, onlineUserIds]);
+
+  const onlineCount = useMemo(() => {
+    let count = 0;
+    for (const c of contacts) {
+      if (onlineUserIds.has(c.id)) count += 1;
+    }
+    return count;
+  }, [contacts, onlineUserIds]);
+
+  const loadLastPreviews = useCallback(async () => {
+    const { data, error } = await supabaseRef.current
+      .from("chat_messages")
+      .select("id, room_type, sender_id, recipient_id, message_type, body, is_deleted, created_at")
+      .order("created_at", { ascending: false })
+      .limit(250);
+
+    if (isMissingChatTableError(error)) {
+      setSchemaMissing(true);
+      return;
+    }
+    if (!data) return;
+
+    const previews: Record<string, { text: string; created_at: string }> = {};
+    for (const row of data) {
+      const key =
+        row.room_type === "group"
+          ? "group"
+          : row.sender_id === currentUser.id
+            ? (row.recipient_id ?? "")
+            : row.sender_id;
+      if (!key || previews[key]) continue;
+      previews[key] = {
+        text: row.is_deleted
+          ? "Pesan telah dihapus"
+          : row.message_type === "call"
+            ? row.body
+            : row.body,
+        created_at: row.created_at,
+      };
+    }
+    setLastPreviewByRoom(previews);
+  }, [currentUser.id, setSchemaMissing]);
+
+  const loadRoomMessages = useCallback(
+    async (room: SelectedRoom) => {
+      setLoadingMessages(true);
+      setChatError(null);
+      const supabase = supabaseRef.current;
+
+      const query =
+        room.type === "group"
+          ? supabase
+              .from("chat_messages")
+              .select("*")
+              .eq("room_type", "group")
+              .order("created_at", { ascending: false })
+              .limit(120)
+          : supabase
+              .from("chat_messages")
+              .select("*")
+              .eq("room_type", "direct")
+              .or(
+                `and(sender_id.eq.${currentUser.id},recipient_id.eq.${room.peer.id}),and(sender_id.eq.${room.peer.id},recipient_id.eq.${currentUser.id})`
+              )
+              .order("created_at", { ascending: false })
+              .limit(120);
+
+      const { data, error } = await query;
+      if (isMissingChatTableError(error)) {
+        setSchemaMissing(true);
+        setMessages([]);
+        setLoadingMessages(false);
+        return;
+      }
+      if (error) {
+        setChatError(error.message);
+        setLoadingMessages(false);
+        return;
+      }
+
+      setSchemaMissing(false);
+      const sorted = ((data ?? []) as ChatMessage[]).reverse();
+      setMessages(sorted);
+      setLoadingMessages(false);
+
+      if (room.type === "group") {
+        markGroupRead();
+      } else {
+        void markDirectRead(room.peer.id);
+      }
+    },
+    [currentUser.id, markDirectRead, markGroupRead, setSchemaMissing]
+  );
+
+  // Muat pesan & preview saat room berubah
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      void loadRoomMessages(selectedRoom);
+      void loadLastPreviews();
+    }, 50);
+    return () => window.clearTimeout(t);
+  }, [loadLastPreviews, loadRoomMessages, selectedRoom]);
+
+  // Dengarkan event Realtime dari MessengerProvider
+  useEffect(() => {
+    return registerMessageListener((evt, msg) => {
+      const roomKey =
+        msg.room_type === "group"
+          ? "group"
+          : msg.sender_id === currentUser.id
+            ? (msg.recipient_id ?? "")
+            : msg.sender_id;
+
+      if (evt === "INSERT" && roomKey) {
+        setLastPreviewByRoom((prev) => ({
+          ...prev,
+          [roomKey]: {
+            text: msg.is_deleted ? "Pesan telah dihapus" : msg.body,
+            created_at: msg.created_at,
+          },
+        }));
+      }
+
+      const belongsToCurrent =
+        selectedRoom.type === "group"
+          ? msg.room_type === "group"
+          : msg.room_type === "direct" &&
+            ((msg.sender_id === currentUser.id &&
+              msg.recipient_id === selectedRoom.peer.id) ||
+              (msg.sender_id === selectedRoom.peer.id &&
+                msg.recipient_id === currentUser.id));
+
+      if (!belongsToCurrent) return;
+
+      if (evt === "INSERT") {
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === msg.id)) return prev;
+          return [...prev, msg];
+        });
+        if (msg.sender_id !== currentUser.id) {
+          if (selectedRoom.type === "group") {
+            markGroupRead();
+          } else {
+            void markDirectRead(selectedRoom.peer.id);
+          }
+        }
+      } else if (evt === "UPDATE") {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msg.id ? { ...m, ...msg } : m))
+        );
+      } else if (evt === "DELETE") {
+        setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+      }
+    });
+  }, [
+    currentUser.id,
+    markDirectRead,
+    markGroupRead,
+    registerMessageListener,
+    selectedRoom,
+  ]);
+
+  // Auto-scroll ke bawah saat pesan baru masuk
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length, selectedRoom]);
+
+  function openRoom(room: SelectedRoom) {
+    setSelectedRoom(room);
+    setReplyTo(null);
+    setChatError(null);
+    setMobileShowThread(true);
+  }
+
+  async function handleSend() {
+    const trimmed = draft.trim();
+    if (!trimmed || sending || schemaMissing) return;
+    if (trimmed.length > 2000) {
+      setChatError("Pesan maksimal 2.000 karakter.");
+      return;
+    }
+
+    setSending(true);
+    setChatError(null);
+
+    try {
+      const { data, error } = await supabaseRef.current
+        .from("chat_messages")
+        .insert({
+          room_type: selectedRoom.type,
+          sender_id: currentUser.id,
+          recipient_id:
+            selectedRoom.type === "direct" ? selectedRoom.peer.id : null,
+          message_type: "text",
+          body: trimmed,
+          reply_to_id: replyTo?.id ?? null,
+        })
+        .select("*")
+        .single();
+
+      if (isMissingChatTableError(error)) {
+        setSchemaMissing(true);
+        return;
+      }
+      if (error) {
+        setChatError(error.message);
+        return;
+      }
+
+      if (data) {
+        const inserted = data as ChatMessage;
+        setMessages((prev) =>
+          prev.some((m) => m.id === inserted.id) ? prev : [...prev, inserted]
+        );
+        const key =
+          selectedRoom.type === "group" ? "group" : selectedRoom.peer.id;
+        setLastPreviewByRoom((prev) => ({
+          ...prev,
+          [key]: { text: inserted.body, created_at: inserted.created_at },
+        }));
+      }
+
+      setDraft("");
+      setReplyTo(null);
+      if (selectedRoom.type === "group") {
+        markGroupRead();
+      }
+      textareaRef.current?.focus();
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleDeleteMessage(messageId: string) {
+    const { error } = await supabaseRef.current.rpc(
+      "soft_delete_chat_message",
+      { p_message_id: messageId }
+    );
+    if (error) {
+      setChatError(error.message);
+      return;
+    }
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId ? { ...m, is_deleted: true, body: "" } : m
+      )
+    );
+  }
+
+  const activePeer =
+    selectedRoom.type === "direct" ? selectedRoom.peer : null;
+  const activePeerOnline = activePeer
+    ? onlineUserIds.has(activePeer.id)
+    : false;
+  const groupPreview = lastPreviewByRoom.group;
+
+  return (
+    <div className="space-y-4">
+      {/* Header Judul */}
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl font-semibold text-[#0F172A]">
+              Chat &amp; Telepon
+            </h1>
+            <span className="inline-flex items-center gap-1.5 rounded border border-[#BBF7D0] bg-[#F0FDF4] px-2 py-0.5 text-[11px] font-medium text-[#15803D]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#15803D]" />
+              {onlineCount} online
+            </span>
+          </div>
+          <p className="mt-0.5 text-xs text-[#475569]">
+            Komunikasi langsung &amp; panggilan suara antar semua akun Admin dan Sales.
+          </p>
+        </div>
+      </div>
+
+      {/* Peringatan jika migrasi SQL belum dijalankan */}
+      {schemaMissing && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-3.5 text-xs text-[#92400E]"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
+          <div className="space-y-1">
+            <p className="font-semibold">
+              Tabel chat belum tersedia di database Supabase.
+            </p>
+            <p>
+              Admin perlu menjalankan file migrasi{" "}
+              <code className="rounded bg-white/80 px-1 py-0.5 font-mono text-[11px]">
+                supabase/migrations/0010_messenger_and_calls.sql
+              </code>{" "}
+              di <strong>Supabase Dashboard → SQL Editor</strong>. Fitur telepon
+              suara antar akun yang sedang online sudah tetap dapat diuji.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Split Pane Messenger */}
+      <div className="grid h-[calc(100vh-14.5rem)] min-h-[480px] max-h-[760px] grid-cols-1 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white md:grid-cols-[290px_1fr] lg:grid-cols-[310px_1fr]">
+        {/* Sidebar Kontak */}
+        <aside
+          className={cn(
+            "flex min-h-0 flex-col border-r border-[#E2E8F0] bg-white",
+            mobileShowThread && "hidden md:flex"
+          )}
+        >
+          <div className="space-y-2.5 border-b border-[#E2E8F0] p-3">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+                strokeWidth={1.75}
+              />
+              <Input
+                value={contactSearch}
+                onChange={(e) => setContactSearch(e.target.value)}
+                placeholder="Cari nama akun..."
+                className="h-9 pl-9 pr-8 text-xs"
+              />
+              {contactSearch && (
+                <button
+                  type="button"
+                  onClick={() => setContactSearch("")}
+                  aria-label="Hapus pencarian kontak"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { key: "all", label: "Semua" },
+                  { key: "admin", label: "Admin" },
+                  { key: "user", label: "Sales" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setRoleFilter(tab.key)}
+                  className={cn(
+                    "h-7 flex-1 rounded border text-[11px] font-medium transition-colors cursor-pointer",
+                    roleFilter === tab.key
+                      ? "border-[#0F172A] bg-[#0F172A] text-white"
+                      : "border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:bg-[#F1F5F9]"
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-[#E2E8F0]">
+            {/* Ruang Grup Semua Tim */}
+            <button
+              type="button"
+              onClick={() => openRoom({ type: "group" })}
+              className={cn(
+                "flex w-full items-center gap-3 px-3 py-3 text-left transition-colors cursor-pointer",
+                selectedRoom.type === "group"
+                  ? "bg-[#F0FDFA]"
+                  : "hover:bg-[#F8FAFC]"
+              )}
+            >
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]">
+                <Users className="h-4 w-4" strokeWidth={1.75} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="truncate text-sm font-semibold text-[#0F172A]">
+                    Grup Semua Tim
+                  </p>
+                  {groupPreview && (
+                    <span className="shrink-0 font-mono text-[10px] text-[#64748B] tabular-nums">
+                      {formatTimeWIB(groupPreview.created_at).replace(" WIB", "")}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 flex items-center justify-between gap-2">
+                  <p className="truncate text-xs text-[#64748B]">
+                    {groupPreview
+                      ? groupPreview.text
+                      : `Admin & Sales (${contacts.length + 1} akun)`}
+                  </p>
+                  {groupUnread > 0 && (
+                    <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#BE123C] px-1.5 font-mono text-[10px] font-bold text-white tabular-nums">
+                      {groupUnread > 99 ? "99+" : groupUnread}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </button>
+
+            {/* Daftar Kontak Langsung */}
+            {contactsLoading ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-xs text-[#64748B]">
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+                Memuat kontak...
+              </div>
+            ) : filteredContacts.length === 0 ? (
+              <div className="px-4 py-8 text-center text-xs text-[#64748B]">
+                Tidak ada kontak yang sesuai.
+              </div>
+            ) : (
+              filteredContacts.map((peer) => {
+                const isSelected =
+                  selectedRoom.type === "direct" &&
+                  selectedRoom.peer.id === peer.id;
+                const isOnline = onlineUserIds.has(peer.id);
+                const unread = unreadBySender[peer.id] ?? 0;
+                const preview = lastPreviewByRoom[peer.id];
+
+                return (
+                  <div
+                    key={peer.id}
+                    className={cn(
+                      "flex items-center gap-2.5 px-3 py-2.5 transition-colors",
+                      isSelected ? "bg-[#F0FDFA]" : "hover:bg-[#F8FAFC]"
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openRoom({ type: "direct", peer })}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
+                    >
+                      <div className="relative shrink-0">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] text-xs font-semibold text-[#0F172A]">
+                          {getInitials(peer.full_name)}
+                        </div>
+                        <span
+                          title={isOnline ? "Online" : "Offline"}
+                          className={cn(
+                            "absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white",
+                            isOnline ? "bg-[#15803D]" : "bg-[#CBD5E1]"
+                          )}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <p className="truncate text-sm font-medium text-[#0F172A]">
+                            {peer.full_name}
+                          </p>
+                          {preview && (
+                            <span className="shrink-0 font-mono text-[10px] text-[#64748B] tabular-nums">
+                              {formatTimeWIB(preview.created_at).replace(" WIB", "")}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between gap-1.5">
+                          <p className="truncate text-xs text-[#64748B]">
+                            {preview
+                              ? preview.text
+                              : peer.role === "admin"
+                                ? "Admin"
+                                : "Sales"}
+                          </p>
+                          {unread > 0 ? (
+                            <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#BE123C] px-1.5 font-mono text-[10px] font-bold text-white tabular-nums">
+                              {unread > 99 ? "99+" : unread}
+                            </span>
+                          ) : (
+                            <Badge
+                              variant={peer.role === "admin" ? "sales" : "neutral"}
+                              className="px-1.5 py-0 text-[10px]"
+                            >
+                              {peer.role === "admin" ? "Admin" : "Sales"}
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void startCall(peer)}
+                      disabled={callState !== "idle"}
+                      title={`Telepon ${peer.full_name}`}
+                      aria-label={`Telepon ${peer.full_name}`}
+                      className="pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#E2E8F0] bg-white text-[#0F766E] hover:bg-[#F0FDFA] disabled:opacity-40 cursor-pointer"
+                    >
+                      <Phone className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </aside>
+
+        {/* Area Percakapan */}
+        <section
+          className={cn(
+            "flex min-h-0 flex-col bg-[#F8FAFC]",
+            !mobileShowThread && "hidden md:flex"
+          )}
+        >
+          {/* Header Thread */}
+          <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0] bg-white px-3.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setMobileShowThread(false)}
+                aria-label="Kembali ke daftar kontak"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#E2E8F0] text-[#475569] hover:bg-[#F8FAFC] md:hidden cursor-pointer"
+              >
+                <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
+              </button>
+
+              {selectedRoom.type === "group" ? (
+                <>
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]">
+                    <Users className="h-4 w-4" strokeWidth={1.75} />
+                  </div>
+                  <div className="min-w-0 leading-tight">
+                    <p className="truncate text-sm font-semibold text-[#0F172A]">
+                      Grup Semua Tim
+                    </p>
+                    <p className="truncate text-[11px] text-[#64748B]">
+                      {contacts.length + 1} anggota aktif · {onlineCount + 1} online
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="relative shrink-0">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] text-xs font-semibold text-[#0F172A]">
+                      {getInitials(selectedRoom.peer.full_name)}
+                    </div>
+                    <span
+                      className={cn(
+                        "absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white",
+                        activePeerOnline ? "bg-[#15803D]" : "bg-[#CBD5E1]"
+                      )}
+                    />
+                  </div>
+                  <div className="min-w-0 leading-tight">
+                    <p className="truncate text-sm font-semibold text-[#0F172A]">
+                      {selectedRoom.peer.full_name}
+                    </p>
+                    <p className="truncate text-[11px] text-[#64748B]">
+                      {selectedRoom.peer.role === "admin" ? "Admin" : "Sales"} ·{" "}
+                      {activePeerOnline ? (
+                        <span className="font-medium text-[#15803D]">
+                          Online
+                        </span>
+                      ) : (
+                        "Offline"
+                      )}
+                    </p>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {activePeer && (
+              <Button
+                type="button"
+                variant="sales"
+                size="sm"
+                className="h-9 shrink-0"
+                onClick={() => void startCall(activePeer)}
+                disabled={callState !== "idle"}
+              >
+                <Phone className="h-4 w-4" strokeWidth={1.75} />
+                <span className="hidden sm:inline">Telepon</span>
+              </Button>
+            )}
+          </header>
+
+          {/* Isi Pesan */}
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+            {loadingMessages ? (
+              <div className="flex h-full items-center justify-center gap-2 text-xs text-[#64748B]">
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+                Memuat percakapan...
+              </div>
+            ) : messages.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-xs text-[#64748B]">
+                <MessageSquare className="h-8 w-8 text-[#94A3B8]" strokeWidth={1.5} />
+                <p className="font-medium text-[#475569]">Belum ada pesan</p>
+                <p>
+                  {selectedRoom.type === "group"
+                    ? "Kirim pesan pertama ke semua anggota Admin & Sales."
+                    : `Mulai obrolan atau telepon dengan ${selectedRoom.peer.full_name}.`}
+                </p>
+              </div>
+            ) : (
+              messages.map((msg, idx) => {
+                const isOwn = msg.sender_id === currentUser.id;
+                const sender = contactMap.get(msg.sender_id);
+                const msgDate = toDateWIB(msg.created_at);
+                const prevDate =
+                  idx > 0 ? toDateWIB(messages[idx - 1].created_at) : null;
+                const showDateDivider = msgDate !== prevDate;
+                const replyTarget = msg.reply_to_id
+                  ? messageMap.get(msg.reply_to_id)
+                  : undefined;
+
+                // Kartu riwayat panggilan suara
+                if (msg.message_type === "call" && !msg.is_deleted) {
+                  const callMeta = parseCallMeta(msg.call_meta);
+                  const isBad =
+                    callMeta?.outcome === "missed" ||
+                    callMeta?.outcome === "rejected" ||
+                    callMeta?.outcome === "busy" ||
+                    callMeta?.outcome === "failed";
+                  const CallIcon =
+                    callMeta?.outcome === "missed"
+                      ? PhoneMissed
+                      : isBad
+                        ? PhoneOff
+                        : Phone;
+                  return (
+                    <div key={msg.id}>
+                      {showDateDivider && (
+                        <div className="my-3 flex justify-center">
+                          <span className="rounded border border-[#E2E8F0] bg-white px-2.5 py-0.5 text-[10px] font-medium text-[#64748B]">
+                            {formatDateID(msgDate)}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex justify-center py-1">
+                        <div
+                          className={cn(
+                            "flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+                            isBad
+                              ? "border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]"
+                              : "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+                          )}
+                        >
+                          <CallIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                          <span className="font-medium">{msg.body}</span>
+                          <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                            {formatTimeWIB(msg.created_at)}
+                          </span>
+                          {activePeer && (
+                            <button
+                              type="button"
+                              onClick={() => void startCall(activePeer)}
+                              disabled={callState !== "idle"}
+                              className="ml-1 rounded border border-current/30 bg-white px-2 py-0.5 text-[10px] font-semibold hover:opacity-80 disabled:opacity-40 cursor-pointer"
+                            >
+                              Telepon Balik
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={msg.id}>
+                    {showDateDivider && (
+                      <div className="my-3 flex justify-center">
+                        <span className="rounded border border-[#E2E8F0] bg-white px-2.5 py-0.5 text-[10px] font-medium text-[#64748B]">
+                          {formatDateID(msgDate)}
+                        </span>
+                      </div>
+                    )}
+
+                    <div
+                      className={cn(
+                        "group flex items-end gap-1.5",
+                        isOwn ? "justify-end" : "justify-start"
+                      )}
+                    >
+                      {!isOwn && (
+                        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#E2E8F0] bg-white text-[10px] font-semibold text-[#0F172A]">
+                          {getInitials(sender?.full_name ?? "?")}
+                        </div>
+                      )}
+
+                      <div
+                        className={cn(
+                          "max-w-[82%] rounded-xl px-3 py-2 text-xs sm:max-w-[70%]",
+                          msg.is_deleted
+                            ? "border border-[#E2E8F0] bg-[#F1F5F9] italic text-[#64748B]"
+                            : isOwn
+                              ? "bg-[#0F766E] text-white"
+                              : "border border-[#E2E8F0] bg-white text-[#0F172A]"
+                        )}
+                      >
+                        {!isOwn && selectedRoom.type === "group" && (
+                          <p className="mb-0.5 flex items-center gap-1.5 text-[10px] font-semibold text-[#0F766E]">
+                            <span>{sender?.full_name ?? "Pengguna"}</span>
+                            <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1 py-0 text-[9px] font-medium text-[#475569]">
+                              {sender?.role === "admin" ? "Admin" : "Sales"}
+                            </span>
+                          </p>
+                        )}
+
+                        {replyTarget && !msg.is_deleted && (
+                          <div
+                            className={cn(
+                              "mb-1.5 rounded border-l-2 px-2 py-1 text-[10px]",
+                              isOwn
+                                ? "border-white/60 bg-black/15 text-white/90"
+                                : "border-[#0F766E] bg-[#F8FAFC] text-[#475569]"
+                            )}
+                          >
+                            <p className="font-semibold">
+                              {contactMap.get(replyTarget.sender_id)?.full_name ??
+                                "Pengguna"}
+                            </p>
+                            <p className="truncate">
+                              {replyTarget.is_deleted
+                                ? "Pesan telah dihapus"
+                                : replyTarget.body}
+                            </p>
+                          </div>
+                        )}
+
+                        <p className="whitespace-pre-wrap break-words leading-relaxed">
+                          {msg.is_deleted ? "Pesan telah dihapus" : msg.body}
+                        </p>
+
+                        <div
+                          className={cn(
+                            "mt-1 flex items-center justify-end gap-1 font-mono text-[10px] tabular-nums",
+                            msg.is_deleted
+                              ? "text-[#64748B]"
+                              : isOwn
+                                ? "text-white/80"
+                                : "text-[#64748B]"
+                          )}
+                        >
+                          <span>
+                            {formatTimeWIB(msg.created_at).replace(" WIB", "")}
+                          </span>
+                          {isOwn &&
+                            selectedRoom.type === "direct" &&
+                            !msg.is_deleted &&
+                            (msg.read_at ? (
+                              <CheckCheck
+                                className="h-3.5 w-3.5"
+                                strokeWidth={2}
+                                aria-label="Dibaca"
+                              />
+                            ) : (
+                              <Check
+                                className="h-3.5 w-3.5 opacity-80"
+                                strokeWidth={2}
+                                aria-label="Terkirim"
+                              />
+                            ))}
+                        </div>
+                      </div>
+
+                      {!msg.is_deleted && (
+                        <div className="flex items-center gap-0.5 opacity-100 md:opacity-0 md:transition-opacity md:group-hover:opacity-100">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReplyTo(msg);
+                              textareaRef.current?.focus();
+                            }}
+                            title="Balas pesan"
+                            aria-label="Balas pesan"
+                            className="flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                          >
+                            <Reply className="h-3 w-3" strokeWidth={1.75} />
+                          </button>
+                          {(isOwn || isAdmin) && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteMessage(msg.id)}
+                              title="Hapus pesan"
+                              aria-label="Hapus pesan"
+                              className="flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#BE123C] cursor-pointer"
+                            >
+                              <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+            <div ref={bottomRef} />
+          </div>
+
+          {/* Composer */}
+          <footer className="shrink-0 border-t border-[#E2E8F0] bg-white p-3">
+            {chatError && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-[#FECDD3] bg-[#FFF1F2] px-2.5 py-1.5 text-xs text-[#BE123C]">
+                <span>{chatError}</span>
+                <button
+                  type="button"
+                  onClick={() => setChatError(null)}
+                  className="cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+              </div>
+            )}
+
+            {replyTo && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-[#99F6E4] bg-[#F0FDFA] px-2.5 py-1.5 text-xs">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold text-[#0F766E]">
+                    Membalas{" "}
+                    {contactMap.get(replyTo.sender_id)?.full_name ?? "Pengguna"}
+                  </p>
+                  <p className="truncate text-[#475569]">{replyTo.body}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReplyTo(null)}
+                  aria-label="Batalkan balasan"
+                  className="shrink-0 text-[#475569] hover:text-[#0F172A] cursor-pointer"
+                >
+                  <X className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-end gap-2">
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={draft}
+                disabled={schemaMissing}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSend();
+                  }
+                }}
+                placeholder={
+                  schemaMissing
+                    ? "Jalankan migrasi SQL 0010 terlebih dahulu..."
+                    : selectedRoom.type === "group"
+                      ? "Tulis pesan ke Grup Semua Tim... (Enter untuk kirim)"
+                      : `Tulis pesan ke ${selectedRoom.peer.full_name}...`
+                }
+                className="max-h-28 min-h-11 flex-1 resize-none rounded-md border border-[#CBD5E1] bg-white px-3 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 disabled:bg-[#F1F5F9]"
+              />
+              <Button
+                type="button"
+                variant="sales"
+                className="h-11 shrink-0 px-4"
+                onClick={() => void handleSend()}
+                disabled={sending || !draft.trim() || schemaMissing}
+                aria-label="Kirim pesan"
+              >
+                {sending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+                ) : (
+                  <Send className="h-4 w-4" strokeWidth={1.75} />
+                )}
+                <span className="hidden sm:inline">Kirim</span>
+              </Button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </div>
+  );
+}

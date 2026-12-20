@@ -14,6 +14,21 @@ export type Json =
 
 export type UserRole = "user" | "admin";
 export type TransactionType = "penjualan" | "permintaan_barang";
+export type ChatRoomType = "group" | "direct";
+export type ChatMessageType = "text" | "call";
+export type CallOutcome = "completed" | "missed" | "rejected" | "busy" | "failed";
+
+export interface CallMeta {
+  call_id: string;
+  outcome: CallOutcome;
+  duration_sec?: number;
+}
+
+export interface ChatContact {
+  id: string;
+  full_name: string;
+  role: UserRole;
+}
 
 export type Database = {
   public: {
@@ -235,6 +250,63 @@ export type Database = {
           },
         ];
       };
+      chat_messages: {
+        Row: {
+          id: string;
+          room_type: ChatRoomType;
+          sender_id: string;
+          recipient_id: string | null;
+          message_type: ChatMessageType;
+          body: string;
+          reply_to_id: string | null;
+          call_meta: Json | null;
+          is_deleted: boolean;
+          read_at: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          room_type: ChatRoomType;
+          sender_id: string;
+          recipient_id?: string | null;
+          message_type?: ChatMessageType;
+          body?: string;
+          reply_to_id?: string | null;
+          call_meta?: Json | null;
+          is_deleted?: boolean;
+          read_at?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          room_type?: ChatRoomType;
+          sender_id?: string;
+          recipient_id?: string | null;
+          message_type?: ChatMessageType;
+          body?: string;
+          reply_to_id?: string | null;
+          call_meta?: Json | null;
+          is_deleted?: boolean;
+          read_at?: string | null;
+          created_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "chat_messages_sender_id_fkey";
+            columns: ["sender_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "chat_messages_recipient_id_fkey";
+            columns: ["recipient_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -274,6 +346,18 @@ export type Database = {
         };
         Returns: string | null;
       };
+      mark_direct_messages_read: {
+        Args: {
+          p_peer_id: string;
+        };
+        Returns: number;
+      };
+      soft_delete_chat_message: {
+        Args: {
+          p_message_id: string;
+        };
+        Returns: boolean;
+      };
     };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;
@@ -285,6 +369,7 @@ export type Product = Database["public"]["Tables"]["products"]["Row"];
 export type Transaction = Database["public"]["Tables"]["transactions"]["Row"];
 export type TransactionItem = Database["public"]["Tables"]["transaction_items"]["Row"];
 export type AuditLog = Database["public"]["Tables"]["audit_logs"]["Row"];
+export type ChatMessage = Database["public"]["Tables"]["chat_messages"]["Row"];
 
 export type TransactionWithItems = Transaction & {
   transaction_items: TransactionItem[];

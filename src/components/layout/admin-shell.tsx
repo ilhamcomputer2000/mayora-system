@@ -8,10 +8,15 @@ import {
   Activity,
   ClipboardList,
   LayoutDashboard,
+  MessageSquare,
   Package,
   ScrollText,
   Users,
 } from "lucide-react";
+import {
+  MessengerProvider,
+  useMessenger,
+} from "@/components/chat/messenger-provider";
 import { createClient } from "@/lib/supabase/client";
 import { usePageVisible } from "@/lib/use-page-visible";
 import { IdleLogoutGuard } from "@/components/layout/idle-logout-guard";
@@ -27,6 +32,7 @@ const NAV_ITEMS = [
   { href: "/admin", label: "Transaksi Live", icon: Activity, exact: true },
   { href: "/admin/produk", label: "Master Produk", icon: Package, exact: false },
   { href: "/admin/users", label: "Akun Sales", icon: Users, exact: false },
+  { href: "/admin/chat", label: "Chat & Telepon", icon: MessageSquare, exact: false },
   { href: "/admin/logs", label: "Logs", icon: ScrollText, exact: false },
 ];
 
@@ -41,7 +47,22 @@ export function AdminShell({
   profile: Profile;
   children: React.ReactNode;
 }) {
+  return (
+    <MessengerProvider profile={profile}>
+      <AdminShellInner profile={profile}>{children}</AdminShellInner>
+    </MessengerProvider>
+  );
+}
+
+function AdminShellInner({
+  profile,
+  children,
+}: {
+  profile: Profile;
+  children: React.ReactNode;
+}) {
   const pathname = usePathname();
+  const { unreadTotal: chatUnreadTotal } = useMessenger();
   const instanceId = useId();
   const isPageVisible = usePageVisible();
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -192,6 +213,8 @@ export function AdminShell({
             const Icon = item.icon;
             const showTrxBadges =
               item.href === "/admin" && (newSalesCount > 0 || newRequestCount > 0);
+            const showChatBadge =
+              item.href === "/admin/chat" && chatUnreadTotal > 0;
             return (
               <Link
                 key={item.href}
@@ -207,6 +230,14 @@ export function AdminShell({
                   <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
                   <span className="truncate">{item.label}</span>
                 </span>
+                {showChatBadge && (
+                  <span
+                    title={`${chatUnreadTotal} pesan belum dibaca`}
+                    className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#BE123C] px-1.5 font-mono text-[10px] font-bold leading-none text-white tabular-nums"
+                  >
+                    {chatUnreadTotal > 99 ? "99+" : chatUnreadTotal}
+                  </span>
+                )}
                 {showTrxBadges && (
                   <span
                     className="flex shrink-0 items-center gap-1"
@@ -274,6 +305,24 @@ export function AdminShell({
               </span>
               <SignalIndicator />
               <ThemeToggle />
+              <Link
+                href="/admin/chat"
+                aria-label="Chat & Telepon"
+                title="Chat & Telepon"
+                className={cn(
+                  "pressable relative inline-flex h-9 w-9 items-center justify-center rounded-md border text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]",
+                  pathname.startsWith("/admin/chat")
+                    ? "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]"
+                    : "border-[#E2E8F0] bg-white"
+                )}
+              >
+                <MessageSquare className="h-4 w-4" strokeWidth={1.75} />
+                {chatUnreadTotal > 0 && (
+                  <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#BE123C] px-1 font-mono text-[10px] font-bold leading-none text-white tabular-nums">
+                    {chatUnreadTotal > 99 ? "99+" : chatUnreadTotal}
+                  </span>
+                )}
+              </Link>
               <NotificationBell
                 userId={profile.id}
                 role={profile.role}
@@ -300,6 +349,8 @@ export function AdminShell({
               const Icon = item.icon;
               const showTrxBadges =
                 item.href === "/admin" && (newSalesCount > 0 || newRequestCount > 0);
+              const showChatBadge =
+                item.href === "/admin/chat" && chatUnreadTotal > 0;
               return (
                 <Link
                   key={item.href}
@@ -313,6 +364,11 @@ export function AdminShell({
                 >
                   <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
                   <span>{item.label}</span>
+                  {showChatBadge && (
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#BE123C] px-1 font-mono text-[10px] font-bold leading-none text-white tabular-nums">
+                      {chatUnreadTotal > 99 ? "99+" : chatUnreadTotal}
+                    </span>
+                  )}
                   {showTrxBadges && (
                     <span className="flex items-center gap-1">
                       {newSalesCount > 0 && (

@@ -1,3 +1,4 @@
+import { MessengerProvider } from "@/components/chat/messenger-provider";
 import { SalesHeader } from "@/components/layout/sales-header";
 import { EnvSetupNotice } from "@/components/layout/env-warning-banner";
 import { requireActiveUser } from "@/lib/auth";
@@ -21,11 +22,13 @@ export default async function SalesLayout({
   const auth = await requireActiveUser();
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC]">
-      <SalesHeader profile={auth.profile} />
-      <main className="mx-auto max-w-4xl px-3 pb-12 pt-4 sm:px-4">
-        {children}
-      </main>
-    </div>
+    <MessengerProvider profile={auth.profile}>
+      <div className="min-h-screen bg-[#F8FAFC]">
+        <SalesHeader profile={auth.profile} />
+        <main className="mx-auto max-w-4xl px-3 pb-12 pt-4 sm:px-4">
+          {children}
+        </main>
+      </div>
+    </MessengerProvider>
   );
 }

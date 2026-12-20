@@ -3,7 +3,13 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ClipboardList, History, LayoutDashboard } from "lucide-react";
+import {
+  ClipboardList,
+  History,
+  LayoutDashboard,
+  MessageSquare,
+} from "lucide-react";
+import { useMessenger } from "@/components/chat/messenger-provider";
 import { IdleLogoutGuard } from "@/components/layout/idle-logout-guard";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { SignalIndicator } from "@/components/layout/signal-indicator";
@@ -14,8 +20,10 @@ import type { Profile } from "@/types/database";
 
 export function SalesHeader({ profile }: { profile: Profile }) {
   const pathname = usePathname();
+  const { unreadTotal } = useMessenger();
   const isInput = pathname === "/";
   const isHistory = pathname === "/riwayat";
+  const isChat = pathname.startsWith("/chat");
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#E2E8F0] bg-white">
@@ -61,7 +69,26 @@ export function SalesHeader({ profile }: { profile: Profile }) {
             )}
           >
             <History className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-            <span>Riwayat</span>
+            <span className="hidden sm:inline">Riwayat</span>
+          </Link>
+          <Link
+            href="/chat"
+            aria-label="Chat & Telepon"
+            title="Chat & Telepon"
+            className={cn(
+              "pressable relative inline-flex h-10 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium sm:px-3 sm:text-sm",
+              isChat
+                ? "bg-[#F0FDFA] text-[#0F766E] border border-[#99F6E4]"
+                : "border border-transparent text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
+            )}
+          >
+            <MessageSquare className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span className="hidden sm:inline">Chat</span>
+            {unreadTotal > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#BE123C] px-1 font-mono text-[10px] font-bold leading-none text-white tabular-nums">
+                {unreadTotal > 99 ? "99+" : unreadTotal}
+              </span>
+            )}
           </Link>
           {profile.role === "admin" && (
             <Link
