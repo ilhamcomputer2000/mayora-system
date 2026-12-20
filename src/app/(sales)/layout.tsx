@@ -23,7 +23,7 @@ export default async function SalesLayout({
   return (
     <div className="min-h-screen bg-[#F8FAFC]">
       <SalesHeader profile={auth.profile} />
-      <main className="mx-auto max-w-4xl px-3 pb-32 pt-4 sm:px-4 sm:pb-28">
+      <main className="mx-auto max-w-4xl px-3 pb-12 pt-4 sm:px-4">
         {children}
       </main>
     </div>

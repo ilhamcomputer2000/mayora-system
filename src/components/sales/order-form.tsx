@@ -6,7 +6,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
-  ChevronUp,
+  ChevronDown,
   Copy,
   Loader2,
   MessageCircle,
@@ -708,8 +708,82 @@ export function OrderForm({
         </div>
       </section>
 
-      {/* Search Sticky + Filter Kategori */}
-      <div className="sticky top-14 z-20 -mx-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 sm:mx-0 sm:rounded-lg sm:border sm:bg-white sm:px-3.5">
+      {/* Panel Ringkasan + Submit + Search Sticky */}
+      <div className="sticky top-14 z-20 -mx-3 space-y-2.5 border-b border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 sm:mx-0 sm:rounded-lg sm:border sm:bg-white sm:px-3.5 sm:py-3">
+        {/* Ringkasan & Tombol Simpan Laporan */}
+        <div
+          className={cn(
+            "flex items-center justify-between gap-3 rounded-md border px-3 py-2",
+            isSalesMode
+              ? "border-[#99F6E4] bg-[#F0FDFA]"
+              : "border-[#FDE68A] bg-[#FFFBEB]"
+          )}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              if (selectedSkuCount > 0) setCartPreviewOpen(true);
+            }}
+            disabled={selectedSkuCount === 0}
+            className={cn(
+              "min-w-0 text-left rounded-md px-1.5 py-0.5 -mx-1.5 transition-colors",
+              selectedSkuCount > 0
+                ? "hover:bg-white/70 cursor-pointer"
+                : "cursor-default"
+            )}
+            aria-label="Lihat daftar barang yang dipilih"
+          >
+            <p className="flex items-center gap-1 text-xs font-medium text-[#475569]">
+              <span>{isSalesMode ? "Mode Penjualan" : "Mode Permintaan"}</span>
+              {selectedSkuCount > 0 && (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-0.5 text-[11px] font-semibold",
+                    isSalesMode ? "text-[#0F766E]" : "text-[#B45309]"
+                  )}
+                >
+                  · Lihat daftar
+                  <ChevronDown className="h-3 w-3" strokeWidth={2} />
+                </span>
+              )}
+            </p>
+            <p className="truncate text-sm font-semibold text-[#0F172A] tabular-nums">
+              {formatNumber(selectedSkuCount)} SKU dipilih · Total{" "}
+              {formatNumber(totalQty)} QTY
+            </p>
+            <p className="truncate text-xs text-[#475569] tabular-nums">
+              Total Harga:{" "}
+              <span
+                className={cn(
+                  "font-mono font-semibold",
+                  isSalesMode ? "text-[#0F766E]" : "text-[#B45309]"
+                )}
+              >
+                {formatRupiah(totalHarga)}
+              </span>
+            </p>
+          </button>
+          <Button
+            variant={isSalesMode ? "sales" : "request"}
+            size="default"
+            onClick={handleSubmit}
+            disabled={isSubmitting || uploadingPhoto || selectedSkuCount === 0}
+            className="shrink-0"
+          >
+            {isSubmitting ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+                Mengirim...
+              </>
+            ) : (
+              <>
+                <Send className="h-4 w-4" strokeWidth={1.75} />
+                Simpan Laporan
+              </>
+            )}
+          </Button>
+        </div>
+
         <div className="relative">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
@@ -1220,75 +1294,6 @@ export function OrderForm({
           )}
         </div>
       </section>
-
-      {/* Sticky Bottom Summary Bar */}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E2E8F0] bg-white">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-3 py-2.5 sm:px-4">
-          <button
-            type="button"
-            onClick={() => {
-              if (selectedSkuCount > 0) setCartPreviewOpen(true);
-            }}
-            disabled={selectedSkuCount === 0}
-            className={cn(
-              "min-w-0 text-left rounded-md px-1.5 py-0.5 -mx-1.5 transition-colors",
-              selectedSkuCount > 0
-                ? "hover:bg-[#F8FAFC] cursor-pointer"
-                : "cursor-default"
-            )}
-            aria-label="Lihat daftar barang yang dipilih"
-          >
-            <p className="flex items-center gap-1 text-xs font-medium text-[#475569]">
-              <span>{isSalesMode ? "Mode Penjualan" : "Mode Permintaan"}</span>
-              {selectedSkuCount > 0 && (
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-0.5 text-[11px] font-semibold",
-                    isSalesMode ? "text-[#0F766E]" : "text-[#B45309]"
-                  )}
-                >
-                  · Lihat daftar
-                  <ChevronUp className="h-3 w-3" strokeWidth={2} />
-                </span>
-              )}
-            </p>
-            <p className="truncate text-sm font-semibold text-[#0F172A] tabular-nums">
-              {formatNumber(selectedSkuCount)} SKU dipilih · Total{" "}
-              {formatNumber(totalQty)} QTY
-            </p>
-            <p className="truncate text-xs text-[#475569] tabular-nums">
-              Total Harga:{" "}
-              <span
-                className={cn(
-                  "font-mono font-semibold",
-                  isSalesMode ? "text-[#0F766E]" : "text-[#B45309]"
-                )}
-              >
-                {formatRupiah(totalHarga)}
-              </span>
-            </p>
-          </button>
-          <Button
-            variant={isSalesMode ? "sales" : "request"}
-            size="default"
-            onClick={handleSubmit}
-            disabled={isSubmitting || uploadingPhoto || selectedSkuCount === 0}
-            className="shrink-0"
-          >
-            {isSubmitting ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
-                Mengirim...
-              </>
-            ) : (
-              <>
-                <Send className="h-4 w-4" strokeWidth={1.75} />
-                Simpan Laporan
-              </>
-            )}
-          </Button>
-        </div>
-      </div>
 
       {/* Modal Preview Daftar Barang Dipilih */}
       <Dialog open={cartPreviewOpen} onOpenChange={setCartPreviewOpen}>
