@@ -24,6 +24,7 @@ import {
 import { cn, formatNumber, formatRupiah } from "@/lib/utils";
 import {
   ADMIN_WHATSAPP_DISPLAY,
+  buildWhatsAppMultiReportMessage,
   buildWhatsAppReportMessage,
   buildWhatsAppShareUrl,
 } from "@/lib/whatsapp";
@@ -60,6 +61,9 @@ export function SalesHistoryList({
   );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copyErrorId, setCopyErrorId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [copiedSelected, setCopiedSelected] = useState(false);
+  const [copySelectedError, setCopySelectedError] = useState(false);
 
   async function handleCopyWaText(trxId: string, message: string) {
     setCopyErrorId(null);
@@ -71,6 +75,19 @@ export function SalesHistoryList({
       }, 2000);
     } catch {
       setCopyErrorId(trxId);
+    }
+  }
+
+  async function handleCopySelectedText(message: string) {
+    setCopySelectedError(false);
+    try {
+      await navigator.clipboard.writeText(message);
+      setCopiedSelected(true);
+      setTimeout(() => {
+        setCopiedSelected(false);
+      }, 2000);
+    } catch {
+      setCopySelectedError(true);
     }
   }
 
@@ -140,6 +157,78 @@ export function SalesHistoryList({
     return periodTransactions.filter((t) => t.type === typeFilter);
   }, [periodTransactions, typeFilter]);
 
+  const selectedTransactions = useMemo(
+    () => visibleTransactions.filter((t) => selectedIds.has(t.id)),
+    [visibleTransactions, selectedIds]
+  );
+
+  const allVisibleSelected =
+    visibleTransactions.length > 0 &&
+    selectedTransactions.length === visibleTransactions.length;
+
+  const someVisibleSelected =
+    selectedTransactions.length > 0 && !allVisibleSelected;
+
+  const selectedSummary = useMemo(() => {
+    let totalQty = 0;
+    let totalNominal = 0;
+    for (const trx of selectedTransactions) {
+      totalQty += (trx.transaction_items ?? []).reduce((s, i) => s + i.qty, 0);
+      totalNominal += getTransactionTotalHarga(trx);
+    }
+    return {
+      count: selectedTransactions.length,
+      totalQty,
+      totalNominal: Math.round(totalNominal * 100) / 100,
+    };
+  }, [selectedTransactions, getTransactionTotalHarga]);
+
+  const selectedWaMessage = useMemo(() => {
+    if (selectedTransactions.length === 0) return "";
+    return buildWhatsAppMultiReportMessage(
+      selectedTransactions.map((trx) => ({
+        type: trx.type,
+        salesName: trx.sales_name_snapshot,
+        trxDate: trx.trx_date,
+        submittedTimeLabel: formatTimeWIB(trx.created_at),
+        items: (trx.transaction_items ?? []).map((item) => ({
+          sku_baru: item.sku_baru_snapshot,
+          sku_lama: item.sku_lama_snapshot,
+          nama_produk: item.nama_produk_snapshot,
+          qty: item.qty,
+          harga: productPriceMap[item.product_id] ?? 0,
+        })),
+        notes: trx.notes,
+        hasAttachment: Boolean(trx.attachment_key),
+      }))
+    );
+  }, [selectedTransactions, productPriceMap]);
+
+  function clearSelection() {
+    setSelectedIds(new Set());
+    setCopiedSelected(false);
+    setCopySelectedError(false);
+  }
+
+  function toggleSelectOne(trxId: string) {
+    setCopySelectedError(false);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(trxId)) next.delete(trxId);
+      else next.add(trxId);
+      return next;
+    });
+  }
+
+  function toggleSelectAllVisible() {
+    setCopySelectedError(false);
+    if (allVisibleSelected) {
+      clearSelection();
+    } else {
+      setSelectedIds(new Set(visibleTransactions.map((t) => t.id)));
+    }
+  }
+
   const activePeriodLabel =
     period === "today"
       ? `Hari Ini (${formatDateID(todayWib)})`
@@ -185,7 +274,10 @@ export function SalesHistoryList({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setPeriod(tab.key)}
+                onClick={() => {
+                  setPeriod(tab.key);
+                  clearSelection();
+                }}
                 className={cn(
                   "pressable h-9 shrink-0 rounded-md border px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap",
                   active
@@ -216,7 +308,10 @@ export function SalesHistoryList({
                 <button
                   key={item.key}
                   type="button"
-                  onClick={() => setTypeFilter(item.key)}
+                  onClick={() => {
+                    setTypeFilter(item.key);
+                    clearSelection();
+                  }}
                   className={cn(
                     "h-8 rounded-md border px-2.5 text-[11px] font-medium transition-colors cursor-pointer tabular-nums whitespace-nowrap",
                     active
@@ -285,87 +380,193 @@ export function SalesHistoryList({
         </div>
       ) : (
         <div className="space-y-2.5">
+          {/* Kontrol Ceklis Semua & Aksi Kirim/Salin WA */}
+          <div
+            className={cn(
+              "rounded-lg border px-3.5 py-2.5 transition-colors",
+              selectedSummary.count > 0
+                ? "border-[#99F6E4] bg-[#F0FDFA]"
+                : "border-[#E2E8F0] bg-white"
+            )}
+          >
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <label className="inline-flex cursor-pointer select-none items-center gap-2.5 text-xs font-medium text-[#0F172A]">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  ref={(el) => {
+                    if (el) el.indeterminate = someVisibleSelected;
+                  }}
+                  onChange={toggleSelectAllVisible}
+                  className="h-4 w-4 rounded border-[#CBD5E1] accent-[#0F766E] cursor-pointer"
+                />
+                <span className="tabular-nums">
+                  {selectedSummary.count > 0
+                    ? `${formatNumber(selectedSummary.count)} dari ${formatNumber(visibleTransactions.length)} laporan dipilih · ${formatNumber(selectedSummary.totalQty)} QTY${
+                        selectedSummary.totalNominal > 0
+                          ? ` · ${formatRupiah(selectedSummary.totalNominal)}`
+                          : ""
+                      }`
+                    : `Pilih semua laporan (${formatNumber(visibleTransactions.length)}) untuk kirim / salin WA`}
+                </span>
+              </label>
+
+              {selectedSummary.count > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={buildWhatsAppShareUrl(selectedWaMessage)}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={`Kirim ${selectedSummary.count} laporan ke WA Admin ${ADMIN_WHATSAPP_DISPLAY}`}
+                    className="pressable inline-flex h-9 items-center gap-1.5 rounded-md bg-[#15803D] px-3 text-xs font-medium text-white hover:bg-[#166534] whitespace-nowrap"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    Kirim ke WA Admin ({formatNumber(selectedSummary.count)})
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopySelectedText(selectedWaMessage)}
+                    className={cn(
+                      "pressable inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium cursor-pointer whitespace-nowrap",
+                      copiedSelected
+                        ? "border-[#BBF7D0] bg-white text-[#15803D]"
+                        : "border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F1F5F9]"
+                    )}
+                  >
+                    {copiedSelected ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        Tersalin
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        Salin Teks ({formatNumber(selectedSummary.count)})
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearSelection}
+                    className="text-xs font-medium text-[#475569] underline underline-offset-2 hover:text-[#0F172A] cursor-pointer px-1"
+                  >
+                    Batalkan
+                  </button>
+                </div>
+              )}
+            </div>
+            {copySelectedError && (
+              <p className="mt-2 text-[11px] text-[#BE123C]">
+                Browser tidak mengizinkan salin otomatis. Silakan gunakan tombol Kirim ke WA Admin.
+              </p>
+            )}
+          </div>
+
           {visibleTransactions.map((trx) => {
             const items = trx.transaction_items ?? [];
             const totalQty = items.reduce((acc, item) => acc + item.qty, 0);
             const totalHarga = getTransactionTotalHarga(trx);
             const isSales = trx.type === "penjualan";
             const isExpanded = expandedId === trx.id;
+            const isSelected = selectedIds.has(trx.id);
             const fulfillment = !isSales ? fulfillmentMap[trx.id] : undefined;
             const isFulfilled = fulfillment?.status === "selesai";
 
             return (
               <article
                 key={trx.id}
-                className="overflow-hidden rounded-lg border border-[#E2E8F0] bg-white"
+                className={cn(
+                  "overflow-hidden rounded-lg border bg-white transition-colors",
+                  isSelected
+                    ? isSales
+                      ? "border-[#0F766E] bg-[#F0FDFA]/40"
+                      : "border-[#B45309] bg-[#FFFBEB]/40"
+                    : "border-[#E2E8F0]"
+                )}
               >
-                <button
-                  type="button"
-                  onClick={() => setExpandedId(isExpanded ? null : trx.id)}
-                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[#F8FAFC] cursor-pointer"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge variant={isSales ? "sales" : "request"}>
-                        {isSales ? "Penjualan" : "Permintaan Barang"}
-                      </Badge>
-                      {isSales ? (
-                        <Badge variant="neutral" className="gap-1">
-                          <Lock className="h-3 w-3" strokeWidth={1.75} />
-                          Terkirim
+                <div className="flex items-stretch">
+                  <label
+                    className="flex shrink-0 cursor-pointer items-center px-3.5 py-3 hover:bg-[#F8FAFC]"
+                    aria-label={`Pilih laporan ${formatDateID(trx.trx_date)} ${formatTimeWIB(trx.created_at)}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleSelectOne(trx.id)}
+                      className={cn(
+                        "h-4 w-4 rounded border-[#CBD5E1] cursor-pointer",
+                        isSales ? "accent-[#0F766E]" : "accent-[#B45309]"
+                      )}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setExpandedId(isExpanded ? null : trx.id)}
+                    className="flex min-w-0 flex-1 items-center justify-between gap-3 py-3 pr-4 pl-0.5 text-left hover:bg-[#F8FAFC] cursor-pointer"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant={isSales ? "sales" : "request"}>
+                          {isSales ? "Penjualan" : "Permintaan Barang"}
                         </Badge>
-                      ) : isFulfilled ? (
-                        <Badge variant="success" className="gap-1">
-                          <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
-                          Selesai Diperbarui
-                        </Badge>
-                      ) : (
-                        <Badge variant="request" className="gap-1">
-                          <Clock className="h-3 w-3" strokeWidth={1.75} />
-                          Menunggu Update Admin
-                        </Badge>
+                        {isSales ? (
+                          <Badge variant="neutral" className="gap-1">
+                            <Lock className="h-3 w-3" strokeWidth={1.75} />
+                            Terkirim
+                          </Badge>
+                        ) : isFulfilled ? (
+                          <Badge variant="success" className="gap-1">
+                            <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
+                            Selesai Diperbarui
+                          </Badge>
+                        ) : (
+                          <Badge variant="request" className="gap-1">
+                            <Clock className="h-3 w-3" strokeWidth={1.75} />
+                            Menunggu Update Admin
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-sm font-medium text-[#0F172A] tabular-nums">
+                        {formatDateID(trx.trx_date)} · {formatTimeWIB(trx.created_at)}
+                      </p>
+                      <p className="text-xs text-[#475569] tabular-nums">
+                        {formatNumber(items.length)} SKU · Total{" "}
+                        {formatNumber(totalQty)} QTY
+                        {totalHarga > 0 && (
+                          <>
+                            {" "}
+                            ·{" "}
+                            <span
+                              className={cn(
+                                "font-mono font-semibold",
+                                isSales ? "text-[#0F766E]" : "text-[#B45309]"
+                              )}
+                            >
+                              {formatRupiah(totalHarga)}
+                            </span>
+                          </>
+                        )}
+                      </p>
+                      {!isSales && isFulfilled && fulfillment?.fulfilled_at && (
+                        <p className="text-[11px] font-medium text-[#15803D] tabular-nums">
+                          Barang sudah diperbarui ·{" "}
+                          {formatDateTimeWIB(fulfillment.fulfilled_at)}
+                        </p>
                       )}
                     </div>
-                    <p className="text-sm font-medium text-[#0F172A] tabular-nums">
-                      {formatDateID(trx.trx_date)} · {formatTimeWIB(trx.created_at)}
-                    </p>
-                    <p className="text-xs text-[#475569] tabular-nums">
-                      {formatNumber(items.length)} SKU · Total{" "}
-                      {formatNumber(totalQty)} QTY
-                      {totalHarga > 0 && (
-                        <>
-                          {" "}
-                          ·{" "}
-                          <span
-                            className={cn(
-                              "font-mono font-semibold",
-                              isSales ? "text-[#0F766E]" : "text-[#B45309]"
-                            )}
-                          >
-                            {formatRupiah(totalHarga)}
-                          </span>
-                        </>
-                      )}
-                    </p>
-                    {!isSales && isFulfilled && fulfillment?.fulfilled_at && (
-                      <p className="text-[11px] font-medium text-[#15803D] tabular-nums">
-                        Barang sudah diperbarui ·{" "}
-                        {formatDateTimeWIB(fulfillment.fulfilled_at)}
-                      </p>
+                    {isExpanded ? (
+                      <ChevronUp
+                        className="h-4 w-4 shrink-0 text-[#64748B]"
+                        strokeWidth={1.75}
+                      />
+                    ) : (
+                      <ChevronDown
+                        className="h-4 w-4 shrink-0 text-[#64748B]"
+                        strokeWidth={1.75}
+                      />
                     )}
-                  </div>
-                  {isExpanded ? (
-                    <ChevronUp
-                      className="h-4 w-4 shrink-0 text-[#64748B]"
-                      strokeWidth={1.75}
-                    />
-                  ) : (
-                    <ChevronDown
-                      className="h-4 w-4 shrink-0 text-[#64748B]"
-                      strokeWidth={1.75}
-                    />
-                  )}
-                </button>
+                  </button>
+                </div>
 
                 {isExpanded && (
                   <div className="space-y-3 border-t border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
