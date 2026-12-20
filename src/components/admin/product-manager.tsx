@@ -240,6 +240,10 @@ export function ProductManager({
   const instanceId = useId();
   const isPageVisible = usePageVisible();
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasMountedRef = useRef(false);
+  const [realtimeState, setRealtimeState] = useState<
+    "connecting" | "live" | "disconnected"
+  >("connecting");
 
   const refreshProducts = useCallback(async () => {
     const supabase = createClient();
@@ -256,6 +260,13 @@ export function ProductManager({
     if (!isPageVisible) return;
 
     const supabase = createClient();
+    const resumeTimer = hasMountedRef.current
+      ? setTimeout(() => {
+          void refreshProducts();
+        }, 150)
+      : null;
+    hasMountedRef.current = true;
+
     const scheduleRefresh = () => {
       if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
       realtimeTimerRef.current = setTimeout(() => {
@@ -271,9 +282,22 @@ export function ProductManager({
         { event: "*", schema: "public", table: "products" },
         scheduleRefresh
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          setRealtimeState("live");
+        } else if (
+          status === "CLOSED" ||
+          status === "CHANNEL_ERROR" ||
+          status === "TIMED_OUT"
+        ) {
+          setRealtimeState("disconnected");
+        } else {
+          setRealtimeState("connecting");
+        }
+      });
 
     return () => {
+      if (resumeTimer) clearTimeout(resumeTimer);
       if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
       void supabase.removeChannel(channel);
     };
@@ -783,7 +807,35 @@ export function ProductManager({
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-[#0F172A]">Master Produk</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-semibold text-[#0F172A]">Master Produk</h1>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium",
+                realtimeState === "live"
+                  ? "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+                  : realtimeState === "connecting"
+                    ? "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]"
+                    : "border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]"
+              )}
+            >
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  realtimeState === "live"
+                    ? "bg-[#15803D]"
+                    : realtimeState === "connecting"
+                      ? "bg-[#B45309]"
+                      : "bg-[#BE123C]"
+                )}
+              />
+              {realtimeState === "live"
+                ? "Live"
+                : realtimeState === "connecting"
+                  ? "Menghubungkan"
+                  : "Terputus"}
+            </span>
+          </div>
           <p className="mt-0.5 text-xs text-[#475569]">
             Kelola katalog SKU, review duplikat Excel awal, dan foto produk.
           </p>

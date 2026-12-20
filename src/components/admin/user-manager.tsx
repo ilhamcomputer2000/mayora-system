@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -17,6 +17,8 @@ import {
   X,
 } from "lucide-react";
 import { formatDateTimeWIB } from "@/lib/date";
+import { createClient } from "@/lib/supabase/client";
+import { usePageVisible } from "@/lib/use-page-visible";
 import { cn, normalizeSearch } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -73,6 +75,13 @@ export function UserManager({
   initialUsers?: AdminUserRow[];
 }) {
   const router = useRouter();
+  const instanceId = useId();
+  const isPageVisible = usePageVisible();
+  const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasMountedRef = useRef(false);
+  const [realtimeState, setRealtimeState] = useState<
+    "connecting" | "live" | "disconnected"
+  >("connecting");
   const [users, setUsers] = useState<AdminUserRow[]>(initialUsers ?? []);
   const [loading, setLoading] = useState(initialUsers === undefined);
   const [search, setSearch] = useState("");
@@ -122,25 +131,77 @@ export function UserManager({
   const [bulkStatusLoading, setBulkStatusLoading] = useState(false);
   const [bulkDeactivateOpen, setBulkDeactivateOpen] = useState(false);
 
-  const loadUsers = useCallback(async () => {
-    setLoading(true);
+  const loadUsers = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await fetch("/api/admin/users", { cache: "no-store" });
       const json = (await res.json()) as { users?: AdminUserRow[]; error?: string };
       if (!res.ok) {
-        setFeedback({
-          kind: "error",
-          text: json.error ?? "Gagal memuat daftar akun.",
-        });
+        if (!silent) {
+          setFeedback({
+            kind: "error",
+            text: json.error ?? "Gagal memuat daftar akun.",
+          });
+        }
         return;
       }
       setUsers(json.users ?? []);
     } catch {
-      setFeedback({ kind: "error", text: "Koneksi gagal saat memuat daftar akun." });
+      if (!silent) {
+        setFeedback({ kind: "error", text: "Koneksi gagal saat memuat daftar akun." });
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
+
+  // Sinkronisasi Realtime tabel public.profiles (auto-pause saat tab tersembunyi)
+  useEffect(() => {
+    if (!isPageVisible) return;
+
+    const supabase = createClient();
+    const resumeTimer = hasMountedRef.current
+      ? setTimeout(() => {
+          void loadUsers(true);
+        }, 150)
+      : null;
+    hasMountedRef.current = true;
+
+    const scheduleRefresh = () => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      realtimeTimerRef.current = setTimeout(() => {
+        void loadUsers(true);
+      }, 300);
+    };
+
+    const channelName = `admin-profiles-live-${instanceId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "profiles" },
+        scheduleRefresh
+      )
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          setRealtimeState("live");
+        } else if (
+          status === "CLOSED" ||
+          status === "CHANNEL_ERROR" ||
+          status === "TIMED_OUT"
+        ) {
+          setRealtimeState("disconnected");
+        } else {
+          setRealtimeState("connecting");
+        }
+      });
+
+    return () => {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      void supabase.removeChannel(channel);
+    };
+  }, [instanceId, isPageVisible, loadUsers]);
 
   useEffect(() => {
     if (initialUsers !== undefined) return;
@@ -638,7 +699,35 @@ export function UserManager({
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-[#0F172A]">Akun Sales</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-semibold text-[#0F172A]">Akun Sales</h1>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium",
+                realtimeState === "live"
+                  ? "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+                  : realtimeState === "connecting"
+                    ? "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]"
+                    : "border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]"
+              )}
+            >
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  realtimeState === "live"
+                    ? "bg-[#15803D]"
+                    : realtimeState === "connecting"
+                      ? "bg-[#B45309]"
+                      : "bg-[#BE123C]"
+                )}
+              />
+              {realtimeState === "live"
+                ? "Live"
+                : realtimeState === "connecting"
+                  ? "Menghubungkan"
+                  : "Terputus"}
+            </span>
+          </div>
           <p className="mt-0.5 text-xs text-[#475569]">
             Buat, import massal, edit akun Sales/Admin, aktif/nonaktifkan akses, dan reset password.
           </p>
