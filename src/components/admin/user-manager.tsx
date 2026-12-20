@@ -107,12 +107,14 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
   const [importError, setImportError] = useState<string | null>(null);
   const [importResult, setImportResult] = useState<ImportResponse | null>(null);
 
-  // Seleksi & hapus akun
+  // Seleksi & aksi massal akun
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [deleteTarget, setDeleteTarget] = useState<AdminUserRow | null>(null);
   const [deletingOne, setDeletingOne] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkStatusLoading, setBulkStatusLoading] = useState(false);
+  const [bulkDeactivateOpen, setBulkDeactivateOpen] = useState(false);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -398,6 +400,16 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
     [deletableFilteredUsers, selectedIds]
   );
 
+  const selectedActiveUsers = useMemo(
+    () => selectedUsers.filter((u) => u.is_active),
+    [selectedUsers]
+  );
+
+  const selectedInactiveUsers = useMemo(
+    () => selectedUsers.filter((u) => !u.is_active),
+    [selectedUsers]
+  );
+
   const allPageSelected =
     deletablePageUsers.length > 0 &&
     deletablePageUsers.every((u) => selectedIds.has(u.id));
@@ -480,6 +492,57 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
       });
     } finally {
       setDeletingOne(false);
+    }
+  }
+
+  async function handleBulkUpdateStatus(nextActive: boolean) {
+    const targets = nextActive ? selectedInactiveUsers : selectedActiveUsers;
+    if (targets.length === 0 || bulkStatusLoading) return;
+    setBulkStatusLoading(true);
+    setFeedback(null);
+
+    try {
+      const res = await fetch("/api/admin/users/bulk-status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ids: targets.map((u) => u.id),
+          is_active: nextActive,
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        updatedCount?: number;
+      };
+
+      if (!res.ok) {
+        setBulkDeactivateOpen(false);
+        setFeedback({
+          kind: "error",
+          text:
+            json.error ??
+            `Gagal ${nextActive ? "mengaktifkan" : "menonaktifkan"} akun terpilih.`,
+        });
+        return;
+      }
+
+      const count = json.updatedCount ?? 0;
+      setBulkDeactivateOpen(false);
+      clearSelection();
+      setFeedback({
+        kind: "success",
+        text: `Berhasil ${nextActive ? "mengaktifkan" : "menonaktifkan"} ${count} akun terpilih.`,
+      });
+      await loadUsers();
+      router.refresh();
+    } catch {
+      setBulkDeactivateOpen(false);
+      setFeedback({
+        kind: "error",
+        text: "Koneksi gagal saat memperbarui status akun.",
+      });
+    } finally {
+      setBulkStatusLoading(false);
     }
   }
 
@@ -701,9 +764,9 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
         <div
           role="region"
           aria-label="Aksi akun terpilih"
-          className="flex flex-col gap-2 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
         >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#881337]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#0F172A]">
             <span className="font-semibold tabular-nums">
               {selectedUsers.length} akun dipilih
             </span>
@@ -725,18 +788,48 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
               Batalkan pilihan
             </button>
           </div>
-          <Button
-            variant="destructive"
-            size="sm"
-            onClick={() => {
-              setFeedback(null);
-              setBulkDeleteOpen(true);
-            }}
-            disabled={bulkDeleting}
-          >
-            <Trash2 className="h-4 w-4" strokeWidth={1.75} />
-            Hapus Terpilih ({selectedUsers.length})
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedActiveUsers.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-[#FDE68A] bg-[#FFFBEB] text-[#B45309] hover:bg-[#FEF3C7]"
+                onClick={() => {
+                  setFeedback(null);
+                  setBulkDeactivateOpen(true);
+                }}
+                disabled={bulkStatusLoading || bulkDeleting}
+              >
+                Nonaktifkan ({selectedActiveUsers.length})
+              </Button>
+            )}
+            {selectedInactiveUsers.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]"
+                onClick={() => void handleBulkUpdateStatus(true)}
+                disabled={bulkStatusLoading || bulkDeleting}
+              >
+                {bulkStatusLoading && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+                )}
+                Aktifkan ({selectedInactiveUsers.length})
+              </Button>
+            )}
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => {
+                setFeedback(null);
+                setBulkDeleteOpen(true);
+              }}
+              disabled={bulkDeleting || bulkStatusLoading}
+            >
+              <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+              Hapus Terpilih ({selectedUsers.length})
+            </Button>
+          </div>
         </div>
       )}
 
@@ -1293,6 +1386,62 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
               </div>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Konfirmasi Nonaktifkan Massal Akun */}
+      <Dialog
+        open={bulkDeactivateOpen}
+        onOpenChange={(o) => {
+          if (!o && !bulkStatusLoading) setBulkDeactivateOpen(false);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              Nonaktifkan {selectedActiveUsers.length} Akun Terpilih?
+            </DialogTitle>
+            <DialogDescription>
+              Akun yang dinonaktifkan tidak dapat login hingga diaktifkan kembali oleh Admin. Seluruh riwayat transaksi tetap aman.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-48 space-y-1.5 overflow-y-auto rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-xs">
+            {selectedActiveUsers.slice(0, 8).map((u) => (
+              <li
+                key={u.id}
+                className="flex items-baseline justify-between gap-2 text-[#0F172A]"
+              >
+                <span className="truncate font-medium">{u.full_name}</span>
+                <span className="truncate text-[11px] text-[#475569]">
+                  {u.email ?? "-"}
+                </span>
+              </li>
+            ))}
+            {selectedActiveUsers.length > 8 && (
+              <li className="pt-1 text-[11px] font-medium text-[#475569] tabular-nums">
+                ...dan {selectedActiveUsers.length - 8} akun lainnya
+              </li>
+            )}
+          </ul>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setBulkDeactivateOpen(false)}
+              disabled={bulkStatusLoading}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="request"
+              onClick={() => void handleBulkUpdateStatus(false)}
+              disabled={bulkStatusLoading}
+            >
+              {bulkStatusLoading && (
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+              )}
+              Nonaktifkan ({selectedActiveUsers.length})
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
 
