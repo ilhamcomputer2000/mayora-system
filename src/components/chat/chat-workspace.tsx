@@ -1024,11 +1024,11 @@ export function ChatWorkspace() {
       )}
 
       {/* Split Pane Messenger */}
-      <div className="grid h-[calc(100vh-14.5rem)] min-h-[480px] max-h-[760px] grid-cols-1 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white md:grid-cols-[290px_1fr] lg:grid-cols-[310px_1fr]">
+      <div className="grid h-[calc(100vh-14.5rem)] min-h-[480px] max-h-[760px] grid-cols-1 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white md:grid-cols-[290px_minmax(0,1fr)] lg:grid-cols-[310px_minmax(0,1fr)]">
         {/* Sidebar Kontak */}
         <aside
           className={cn(
-            "flex min-h-0 flex-col border-r border-[#E2E8F0] bg-white",
+            "flex min-h-0 min-w-0 flex-col border-r border-[#E2E8F0] bg-white",
             mobileShowThread && "hidden md:flex"
           )}
         >
@@ -1242,7 +1242,7 @@ export function ChatWorkspace() {
         {/* Area Percakapan */}
         <section
           className={cn(
-            "flex min-h-0 flex-col bg-[#F8FAFC]",
+            "flex min-h-0 min-w-0 flex-col overflow-hidden bg-[#F8FAFC]",
             !mobileShowThread && "hidden md:flex"
           )}
         >
@@ -1329,7 +1329,7 @@ export function ChatWorkspace() {
           </header>
 
           {/* Isi Pesan */}
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+          <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-3 sm:p-3.5 space-y-2.5">
             {loadingMessages ? (
               <div className="flex h-full items-center justify-center gap-2 text-xs text-[#64748B]">
                 <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
@@ -1422,140 +1422,112 @@ export function ChatWorkspace() {
 
                     <div
                       className={cn(
-                        "group flex items-end gap-1.5",
+                        "group flex min-w-0 items-end gap-1.5",
                         isOwn ? "justify-end" : "justify-start"
                       )}
                     >
                       {!isOwn && (
-                        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#E2E8F0] bg-white text-[10px] font-semibold text-[#0F172A]">
+                        <div className="mb-7 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#E2E8F0] bg-white text-[10px] font-semibold text-[#0F172A] md:mb-0">
                           {getInitials(sender?.full_name ?? "?")}
                         </div>
                       )}
 
                       <div
                         className={cn(
-                          "max-w-[82%] rounded-xl px-3 py-2 text-xs sm:max-w-[70%]",
-                          msg.is_deleted
-                            ? "border border-[#E2E8F0] bg-[#F1F5F9] italic text-[#64748B]"
-                            : isOwn
-                              ? "bg-[#0F766E] text-white"
-                              : "border border-[#E2E8F0] bg-white text-[#0F172A]"
+                          "flex min-w-0 flex-1 flex-col gap-1 md:flex-row md:items-end md:gap-1.5",
+                          isOwn
+                            ? "items-end md:flex-row-reverse md:justify-start"
+                            : "items-start md:justify-start"
                         )}
                       >
-                        {!isOwn && selectedRoom.type === "group" && (
-                          <p className="mb-0.5 flex items-center gap-1.5 text-[10px] font-semibold text-[#0F766E]">
-                            <span>{sender?.full_name ?? "Pengguna"}</span>
-                            <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1 py-0 text-[9px] font-medium text-[#475569]">
-                              {sender?.role === "admin" ? "Admin" : "Sales"}
-                            </span>
-                          </p>
-                        )}
-
-                        {!msg.is_deleted && isForwardedMessage(msg.call_meta) && (
-                          <p
-                            className={cn(
-                              "mb-1 flex items-center gap-1 text-[10px] italic",
-                              isOwn ? "text-white/80" : "text-[#64748B]"
-                            )}
-                          >
-                            <Forward className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                            <span>Diteruskan</span>
-                          </p>
-                        )}
-
-                        {replyTarget && !msg.is_deleted && (
-                          <div
-                            className={cn(
-                              "mb-1.5 rounded border-l-2 px-2 py-1 text-[10px]",
-                              isOwn
-                                ? "border-white/60 bg-black/15 text-white/90"
-                                : "border-[#0F766E] bg-[#F8FAFC] text-[#475569]"
-                            )}
-                          >
-                            <p className="font-semibold">
-                              {contactMap.get(replyTarget.sender_id)?.full_name ??
-                                "Pengguna"}
-                            </p>
-                            <p className="truncate">
-                              {replyTarget.is_deleted
-                                ? "Pesan telah dihapus"
-                                : replyTarget.body}
-                            </p>
-                          </div>
-                        )}
-
-                        <p className="whitespace-pre-wrap break-words leading-relaxed">
-                          {msg.is_deleted ? "Pesan telah dihapus" : msg.body}
-                        </p>
-
                         <div
                           className={cn(
-                            "mt-1 flex items-center justify-end gap-1 font-mono text-[10px] tabular-nums",
+                            "min-w-0 max-w-[92%] overflow-hidden rounded-xl px-3 py-2 text-xs md:max-w-[72%]",
                             msg.is_deleted
-                              ? "text-[#64748B]"
+                              ? "border border-[#E2E8F0] bg-[#F1F5F9] italic text-[#64748B]"
                               : isOwn
-                                ? "text-white/80"
-                                : "text-[#64748B]"
+                                ? "bg-[#0F766E] text-white"
+                                : "border border-[#E2E8F0] bg-white text-[#0F172A]"
                           )}
                         >
-                          <span title={formatDateTimeWIB(msg.created_at)}>
-                            {formatTimeWIB(msg.created_at).replace(" WIB", "")}
-                          </span>
-                          {isOwn &&
-                            selectedRoom.type === "direct" &&
-                            !msg.is_deleted && (
-                              <button
-                                type="button"
-                                onClick={() => setInfoMsg(msg)}
-                                title={
-                                  msg.read_at
-                                    ? `Dibaca: ${formatDateTimeWIB(msg.read_at)} (klik untuk detail)`
-                                    : "Terkirim · Belum dibaca (klik untuk detail)"
-                                }
-                                aria-label="Lihat detail waktu baca"
-                                className="inline-flex items-center hover:opacity-100 cursor-pointer"
-                              >
-                                {msg.read_at ? (
-                                  <CheckCheck
-                                    className="h-3.5 w-3.5"
-                                    strokeWidth={2}
-                                  />
-                                ) : (
-                                  <Check
-                                    className="h-3.5 w-3.5 opacity-80"
-                                    strokeWidth={2}
-                                  />
-                                )}
-                              </button>
+                          {!isOwn && selectedRoom.type === "group" && (
+                            <p className="mb-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-[#0F766E]">
+                              <span className="truncate">{sender?.full_name ?? "Pengguna"}</span>
+                              <span className="shrink-0 rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1 py-0 text-[9px] font-medium text-[#475569]">
+                                {sender?.role === "admin" ? "Admin" : "Sales"}
+                              </span>
+                            </p>
+                          )}
+
+                          {!msg.is_deleted && isForwardedMessage(msg.call_meta) && (
+                            <p
+                              className={cn(
+                                "mb-1 flex items-center gap-1 text-[10px] italic",
+                                isOwn ? "text-white/80" : "text-[#64748B]"
+                              )}
+                            >
+                              <Forward className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                              <span>Diteruskan</span>
+                            </p>
+                          )}
+
+                          {replyTarget && !msg.is_deleted && (
+                            <div
+                              className={cn(
+                                "mb-1.5 min-w-0 overflow-hidden rounded border-l-2 px-2 py-1 text-[10px]",
+                                isOwn
+                                  ? "border-white/60 bg-black/15 text-white/90"
+                                  : "border-[#0F766E] bg-[#F8FAFC] text-[#475569]"
+                              )}
+                            >
+                              <p className="truncate font-semibold">
+                                {contactMap.get(replyTarget.sender_id)?.full_name ??
+                                  "Pengguna"}
+                              </p>
+                              <p className="line-clamp-2 break-words [overflow-wrap:anywhere]">
+                                {replyTarget.is_deleted
+                                  ? "Pesan telah dihapus"
+                                  : replyTarget.body}
+                              </p>
+                            </div>
+                          )}
+
+                          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
+                            {msg.is_deleted ? "Pesan telah dihapus" : msg.body}
+                          </p>
+
+                          <div
+                            className={cn(
+                              "mt-1 flex items-center justify-end gap-1 font-mono text-[10px] tabular-nums",
+                              msg.is_deleted
+                                ? "text-[#64748B]"
+                                : isOwn
+                                  ? "text-white/80"
+                                  : "text-[#64748B]"
                             )}
-                          {isOwn &&
-                            selectedRoom.type === "group" &&
-                            !msg.is_deleted && (() => {
-                              const readerCount = (
-                                groupReadsByMsg[msg.id] ?? []
-                              ).filter((r) => r.user_id !== msg.sender_id).length;
-                              return (
+                          >
+                            <span title={formatDateTimeWIB(msg.created_at)}>
+                              {formatTimeWIB(msg.created_at).replace(" WIB", "")}
+                            </span>
+                            {isOwn &&
+                              selectedRoom.type === "direct" &&
+                              !msg.is_deleted && (
                                 <button
                                   type="button"
                                   onClick={() => setInfoMsg(msg)}
                                   title={
-                                    readerCount > 0
-                                      ? `Dibaca oleh ${readerCount} anggota (klik untuk lihat daftar & waktu)`
-                                      : "Belum ada yang membaca (klik untuk info)"
+                                    msg.read_at
+                                      ? `Dibaca: ${formatDateTimeWIB(msg.read_at)} (klik untuk detail)`
+                                      : "Terkirim · Belum dibaca (klik untuk detail)"
                                   }
-                                  aria-label="Lihat siapa saja yang membaca pesan"
-                                  className="inline-flex items-center gap-0.5 hover:opacity-100 cursor-pointer"
+                                  aria-label="Lihat detail waktu baca"
+                                  className="inline-flex items-center hover:opacity-100 cursor-pointer"
                                 >
-                                  {readerCount > 0 ? (
-                                    <>
-                                      <CheckCheck
-                                        className="h-3.5 w-3.5"
-                                        strokeWidth={2}
-                                      />
-                                      <span className="text-[9px] font-semibold">
-                                        {readerCount}
-                                      </span>
-                                    </>
+                                  {msg.read_at ? (
+                                    <CheckCheck
+                                      className="h-3.5 w-3.5"
+                                      strokeWidth={2}
+                                    />
                                   ) : (
                                     <Check
                                       className="h-3.5 w-3.5 opacity-80"
@@ -1563,59 +1535,96 @@ export function ChatWorkspace() {
                                     />
                                   )}
                                 </button>
-                              );
-                            })()}
+                              )}
+                            {isOwn &&
+                              selectedRoom.type === "group" &&
+                              !msg.is_deleted && (() => {
+                                const readerCount = (
+                                  groupReadsByMsg[msg.id] ?? []
+                                ).filter((r) => r.user_id !== msg.sender_id).length;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => setInfoMsg(msg)}
+                                    title={
+                                      readerCount > 0
+                                        ? `Dibaca oleh ${readerCount} anggota (klik untuk lihat daftar & waktu)`
+                                        : "Belum ada yang membaca (klik untuk info)"
+                                    }
+                                    aria-label="Lihat siapa saja yang membaca pesan"
+                                    className="inline-flex items-center gap-0.5 hover:opacity-100 cursor-pointer"
+                                  >
+                                    {readerCount > 0 ? (
+                                      <>
+                                        <CheckCheck
+                                          className="h-3.5 w-3.5"
+                                          strokeWidth={2}
+                                        />
+                                        <span className="text-[9px] font-semibold">
+                                          {readerCount}
+                                        </span>
+                                      </>
+                                    ) : (
+                                      <Check
+                                        className="h-3.5 w-3.5 opacity-80"
+                                        strokeWidth={2}
+                                      />
+                                    )}
+                                  </button>
+                                );
+                              })()}
+                          </div>
                         </div>
-                      </div>
 
-                      {!msg.is_deleted && (
-                        <div className="flex items-center gap-0.5 opacity-100 md:opacity-0 md:transition-opacity md:group-hover:opacity-100">
-                          {isOwn && (
+                        {!msg.is_deleted && (
+                          <div className="flex shrink-0 items-center gap-1 opacity-100 md:gap-0.5 md:opacity-0 md:transition-opacity md:group-hover:opacity-100">
+                            {isOwn && (
+                              <button
+                                type="button"
+                                onClick={() => setInfoMsg(msg)}
+                                title="Info & status baca pesan"
+                                aria-label="Info & status baca pesan"
+                                className="flex h-6 w-6 items-center justify-center rounded border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F766E] md:h-7 md:w-7 cursor-pointer"
+                              >
+                                <Info className="h-3 w-3" strokeWidth={1.75} />
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => setInfoMsg(msg)}
-                              title="Info & status baca pesan"
-                              aria-label="Info & status baca pesan"
-                              className="flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F766E] cursor-pointer"
+                              onClick={() => {
+                                setReplyTo(msg);
+                                textareaRef.current?.focus();
+                              }}
+                              title="Balas pesan"
+                              aria-label="Balas pesan"
+                              className="flex h-6 w-6 items-center justify-center rounded border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F172A] md:h-7 md:w-7 cursor-pointer"
                             >
-                              <Info className="h-3 w-3" strokeWidth={1.75} />
+                              <Reply className="h-3 w-3" strokeWidth={1.75} />
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setReplyTo(msg);
-                              textareaRef.current?.focus();
-                            }}
-                            title="Balas pesan"
-                            aria-label="Balas pesan"
-                            className="flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F172A] cursor-pointer"
-                          >
-                            <Reply className="h-3 w-3" strokeWidth={1.75} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openForwardDialog(msg)}
-                            disabled={schemaMissing}
-                            title="Teruskan pesan"
-                            aria-label="Teruskan pesan"
-                            className="flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F766E] disabled:opacity-40 cursor-pointer"
-                          >
-                            <Forward className="h-3 w-3" strokeWidth={1.75} />
-                          </button>
-                          {(isOwn || isAdmin) && (
                             <button
                               type="button"
-                              onClick={() => void handleDeleteMessage(msg.id)}
-                              title="Hapus pesan"
-                              aria-label="Hapus pesan"
-                              className="flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#BE123C] cursor-pointer"
+                              onClick={() => openForwardDialog(msg)}
+                              disabled={schemaMissing}
+                              title="Teruskan pesan"
+                              aria-label="Teruskan pesan"
+                              className="flex h-6 w-6 items-center justify-center rounded border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F766E] disabled:opacity-40 md:h-7 md:w-7 cursor-pointer"
                             >
-                              <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                              <Forward className="h-3 w-3" strokeWidth={1.75} />
                             </button>
-                          )}
-                        </div>
-                      )}
+                            {(isOwn || isAdmin) && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteMessage(msg.id)}
+                                title="Hapus pesan"
+                                aria-label="Hapus pesan"
+                                className="flex h-6 w-6 items-center justify-center rounded border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#BE123C] md:h-7 md:w-7 cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -1693,7 +1702,7 @@ export function ChatWorkspace() {
                   schemaMissing
                     ? "Jalankan migrasi SQL 0010 terlebih dahulu..."
                     : selectedRoom.type === "group"
-                      ? "Tulis pesan ke Grup Semua Tim... (Enter untuk kirim)"
+                      ? "Tulis pesan ke grup..."
                       : `Tulis pesan ke ${selectedRoom.peer.full_name}...`
                 }
                 className="max-h-28 min-h-11 flex-1 resize-none rounded-md border border-[#CBD5E1] bg-white px-3 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 disabled:bg-[#F1F5F9]"
