@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Check,
   CheckCircle2,
@@ -14,6 +15,7 @@ import {
   Lock,
   MessageCircle,
 } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
 import {
   addDaysWIB,
   formatDateID,
@@ -54,7 +56,49 @@ export function SalesHistoryList({
   currentStockMap?: Record<string, number>;
   productPriceMap?: Record<string, number>;
 }) {
+  const router = useRouter();
+  const instanceId = useId();
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [realtimeLive, setRealtimeLive] = useState(false);
   const [period, setPeriod] = useState<PeriodFilter>("all");
+
+  // Sinkronisasi Realtime: otomatis segar saat Admin edit/hapus/selesaikan permintaan atau update stok/harga
+  useEffect(() => {
+    const supabase = createClient();
+    const scheduleRefresh = () => {
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = setTimeout(() => {
+        router.refresh();
+      }, 300);
+    };
+
+    const channelName = `sales-history-live-${instanceId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "transactions" },
+        scheduleRefresh
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "transaction_items" },
+        scheduleRefresh
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "products" },
+        scheduleRefresh
+      )
+      .subscribe((status) => {
+        setRealtimeLive(status === "SUBSCRIBED");
+      });
+
+    return () => {
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+      void supabase.removeChannel(channel);
+    };
+  }, [instanceId, router]);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [expandedId, setExpandedId] = useState<string | null>(
     transactions[0]?.id ?? null
@@ -328,7 +372,16 @@ export function SalesHistoryList({
               );
             })}
           </div>
-          <span className="text-[11px] text-[#64748B] tabular-nums">
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-[#64748B] tabular-nums">
+            {realtimeLive && (
+              <span
+                className="inline-flex items-center gap-1 rounded border border-[#BBF7D0] bg-[#F0FDF4] px-1.5 py-0.5 text-[10px] font-medium text-[#15803D]"
+                title="Data otomatis terbarui tanpa perlu refresh"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-[#15803D]" />
+                Live
+              </span>
+            )}
             {activePeriodLabel}
           </span>
         </div>

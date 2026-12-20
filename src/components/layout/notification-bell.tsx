@@ -180,14 +180,7 @@ export function NotificationBell({
       .channel(channelName)
       .on(
         "postgres_changes",
-        role === "admin"
-          ? { event: "*", schema: "public", table: "transactions" }
-          : {
-              event: "*",
-              schema: "public",
-              table: "transactions",
-              filter: `sales_user_id=eq.${userId}`,
-            },
+        { event: "*", schema: "public", table: "transactions" },
         scheduleReload
       );
 

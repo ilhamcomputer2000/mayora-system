@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -88,6 +89,7 @@ export function AdminDashboard({
     "id" | "sku_baru" | "sku_lama" | "nama_produk" | "harga" | "image_key" | "image_url"
   >[];
 }) {
+  const router = useRouter();
   const [transactions, setTransactions] =
     useState<TransactionWithItems[]>(initialTransactions);
   const [fulfillmentMap, setFulfillmentMap] = useState<
@@ -233,6 +235,17 @@ export function AdminDashboard({
         { event: "*", schema: "public", table: "transaction_items" },
         scheduleRefresh
       )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "products" },
+        () => {
+          if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+          debounceTimerRef.current = setTimeout(() => {
+            router.refresh();
+            void fetchLatestTransactions(false);
+          }, 300);
+        }
+      )
       .subscribe((status) => {
         if (status === "SUBSCRIBED") {
           setRealtimeState("live");
@@ -253,7 +266,7 @@ export function AdminDashboard({
       }
       supabase.removeChannel(channel);
     };
-  }, [fetchLatestTransactions]);
+  }, [fetchLatestTransactions, router]);
 
   // KPI Real Hari Ini (WIB)
   const todayKpi = useMemo(() => {

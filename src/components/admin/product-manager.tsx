@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -236,7 +236,10 @@ export function ProductManager({
     return qs ? `/api/admin/products/export?${qs}` : "/api/admin/products/export";
   }, [filterMode, search]);
 
-  async function refreshProducts() {
+  const instanceId = useId();
+  const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const refreshProducts = useCallback(async () => {
     const supabase = createClient();
     const { data } = await supabase
       .from("products")
@@ -244,7 +247,33 @@ export function ProductManager({
       .order("sku_baru", { ascending: true })
       .order("nama_produk", { ascending: true });
     if (data) setProducts(data);
-  }
+  }, []);
+
+  // Sinkronisasi Realtime jika stok/produk berubah dari tab lain atau aksi Selesaikan Permintaan
+  useEffect(() => {
+    const supabase = createClient();
+    const scheduleRefresh = () => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      realtimeTimerRef.current = setTimeout(() => {
+        void refreshProducts();
+      }, 300);
+    };
+
+    const channelName = `admin-products-live-${instanceId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "products" },
+        scheduleRefresh
+      )
+      .subscribe();
+
+    return () => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      void supabase.removeChannel(channel);
+    };
+  }, [instanceId, refreshProducts]);
 
   function openCreateDialog() {
     setForm(EMPTY_FORM);
