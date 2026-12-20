@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatDateTimeWIB, toDateWIB } from "@/lib/date";
+import { formatDeviceLabel } from "@/lib/device-info";
 import { cn, formatNumber, normalizeSearch } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -285,7 +286,14 @@ export function LogsViewer({
       const ip = pickStr(after, "ip");
       const location = pickStr(after, "location");
       const screen = pickStr(after, "screen");
+      const dpr = pickNum(after, "device_dpr");
       const userAgent = pickStr(after, "user_agent");
+      const deviceLabel = formatDeviceLabel(
+        deviceBrand,
+        deviceModel,
+        screen,
+        dpr
+      );
 
       const dateWib = toDateWIB(log.created_at);
 
@@ -298,6 +306,7 @@ export function LogsViewer({
         deviceType,
         deviceBrand,
         deviceModel,
+        deviceLabel,
         osName,
         osVersion,
         browserName,
@@ -305,6 +314,7 @@ export function LogsViewer({
         ip,
         location,
         screen,
+        dpr,
         userAgent,
         dateWib,
       };
@@ -344,6 +354,7 @@ export function LogsViewer({
           row.deviceType ?? "",
           row.deviceBrand ?? "",
           row.deviceModel ?? "",
+          row.deviceLabel ?? "",
           row.osName ?? "",
           row.osVersion ?? "",
           row.browserName ?? "",
@@ -578,9 +589,6 @@ export function LogsViewer({
               ) : (
                 pageItems.map((row) => {
                   const DeviceIcon = getDeviceIcon(row.deviceType);
-                  const deviceLabel = [row.deviceBrand, row.deviceModel]
-                    .filter(Boolean)
-                    .join(" ");
                   return (
                     <tr key={row.log.id} className="hover:bg-[#F8FAFC]">
                       <td className="px-3 py-3 font-mono text-[11px] text-[#475569] tabular-nums whitespace-nowrap">
@@ -607,19 +615,19 @@ export function LogsViewer({
                           {row.actionMeta.description}
                         </p>
                       </td>
-                      <td className="px-3 py-3 whitespace-nowrap">
+                      <td className="px-3 py-3">
                         {row.deviceType ? (
                           <div className="flex items-start gap-1.5">
                             <DeviceIcon
                               className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]"
                               strokeWidth={1.75}
                             />
-                            <div>
+                            <div className="min-w-0">
                               <p className="font-medium text-[#0F172A]">
                                 {row.deviceType}
                               </p>
-                              <p className="text-[11px] text-[#64748B]">
-                                {deviceLabel || "-"}
+                              <p className="max-w-[180px] text-[11px] text-[#64748B]">
+                                {row.deviceLabel || "-"}
                               </p>
                             </div>
                           </div>
@@ -706,7 +714,7 @@ export function LogsViewer({
                       <p className="text-[11px] text-[#475569]">
                         {[
                           row.deviceType,
-                          row.deviceBrand,
+                          row.deviceLabel,
                           row.osName && `${row.osName} ${row.osVersion ?? ""}`.trim(),
                           row.browserName,
                         ]
@@ -774,9 +782,7 @@ export function LogsViewer({
                   <div>
                     <dt className="text-[#64748B]">Merek / Tipe</dt>
                     <dd className="font-medium text-[#0F172A]">
-                      {[activeDetail.deviceBrand, activeDetail.deviceModel]
-                        .filter(Boolean)
-                        .join(" ") || "-"}
+                      {activeDetail.deviceLabel ?? "-"}
                     </dd>
                   </div>
                   <div>
@@ -810,7 +816,11 @@ export function LogsViewer({
                   <div>
                     <dt className="text-[#64748B]">Resolusi Layar</dt>
                     <dd className="font-mono text-[#0F172A] tabular-nums">
-                      {activeDetail.screen ?? "-"}
+                      {activeDetail.screen
+                        ? `${activeDetail.screen}${
+                            activeDetail.dpr ? ` (@${activeDetail.dpr}x)` : ""
+                          }`
+                        : "-"}
                     </dd>
                   </div>
                   <div>

@@ -7,6 +7,7 @@ export interface ClientDeviceHints {
   browserVersion?: string | null;
   mobile?: boolean | null;
   screen?: string | null;
+  dpr?: number | null;
 }
 
 export interface ParsedDeviceInfo {
@@ -18,7 +19,135 @@ export interface ParsedDeviceInfo {
   browser_name: string | null;
   browser_version: string | null;
   screen: string | null;
+  dpr: number | null;
   user_agent: string | null;
+}
+
+const IPHONE_SCREEN_ESTIMATES: Record<
+  string,
+  { dpr2?: string; dpr3?: string; fallback: string }
+> = {
+  "320x568": {
+    dpr2: "iPhone 5/5S/5C/SE (1st)",
+    fallback: "iPhone 5/5S/5C/SE (1st)",
+  },
+  "375x667": {
+    dpr2: "iPhone 6/6S/7/8/SE (2nd/3rd)",
+    fallback: "iPhone 6/6S/7/8/SE (2nd/3rd)",
+  },
+  "414x736": {
+    dpr3: "iPhone 6+/6S+/7+/8+",
+    fallback: "iPhone 6+/6S+/7+/8+",
+  },
+  "360x780": {
+    dpr3: "iPhone 12 mini / 13 mini",
+    fallback: "iPhone 12 mini / 13 mini",
+  },
+  "375x812": {
+    dpr3: "iPhone X / XS / 11 Pro / 12 mini / 13 mini",
+    fallback: "iPhone X / XS / 11 Pro / 12 mini / 13 mini",
+  },
+  "414x896": {
+    dpr2: "iPhone XR / 11",
+    dpr3: "iPhone XS Max / 11 Pro Max",
+    fallback: "iPhone XR / 11 / XS Max / 11 Pro Max",
+  },
+  "390x844": {
+    dpr3: "iPhone 12 / 12 Pro / 13 / 13 Pro / 14 / 16e",
+    fallback: "iPhone 12 / 12 Pro / 13 / 13 Pro / 14 / 16e",
+  },
+  "428x926": {
+    dpr3: "iPhone 12 Pro Max / 13 Pro Max / 14 Plus",
+    fallback: "iPhone 12 Pro Max / 13 Pro Max / 14 Plus",
+  },
+  "393x852": {
+    dpr3: "iPhone 14 Pro / 15 / 15 Pro / 16",
+    fallback: "iPhone 14 Pro / 15 / 15 Pro / 16",
+  },
+  "430x932": {
+    dpr3: "iPhone 14 Pro Max / 15 Plus / 15 Pro Max / 16 Plus",
+    fallback: "iPhone 14 Pro Max / 15 Plus / 15 Pro Max / 16 Plus",
+  },
+  "402x874": {
+    dpr3: "iPhone 16 Pro / 17 / 17 Pro",
+    fallback: "iPhone 16 Pro / 17 / 17 Pro",
+  },
+  "440x956": {
+    dpr3: "iPhone 16 Pro Max / 17 Pro Max",
+    fallback: "iPhone 16 Pro Max / 17 Pro Max",
+  },
+};
+
+const IPAD_SCREEN_ESTIMATES: Record<string, string> = {
+  "744x1133": "iPad mini (6th/7th)",
+  "768x1024": "iPad / iPad mini / iPad Air",
+  "810x1080": "iPad (7th-9th)",
+  "820x1180": "iPad (10th/11th) / iPad Air (4th+)",
+  "834x1112": 'iPad Pro 10.5" / iPad Air (3rd)',
+  "834x1194": 'iPad Pro 11"',
+  "834x1210": 'iPad Pro 11" (M4/M5)',
+  "1024x1366": 'iPad Pro 12.9" / iPad Air 13"',
+  "1032x1376": 'iPad Pro 13" (M4/M5)',
+};
+
+function normalizeScreenKey(screen: string | null | undefined): string | null {
+  if (!screen) return null;
+  const match = screen.trim().match(/^(\d{2,5})x(\d{2,5})$/i);
+  if (!match) return null;
+  const a = Number(match[1]);
+  const b = Number(match[2]);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) return null;
+  return a <= b ? `${a}x${b}` : `${b}x${a}`;
+}
+
+export function estimateAppleDeviceModel(
+  model: string | null | undefined,
+  screen: string | null | undefined,
+  dpr?: number | null
+): string | null {
+  if (!model) return null;
+  const trimmed = model.trim();
+  const key = normalizeScreenKey(screen);
+  if (!key) return trimmed;
+
+  if (/^iPhone$/i.test(trimmed)) {
+    const entry = IPHONE_SCREEN_ESTIMATES[key];
+    if (!entry) return trimmed;
+    const roundedDpr =
+      typeof dpr === "number" && Number.isFinite(dpr) ? Math.round(dpr) : null;
+    const guessed =
+      roundedDpr === 2 && entry.dpr2
+        ? entry.dpr2
+        : roundedDpr === 3 && entry.dpr3
+          ? entry.dpr3
+          : entry.fallback;
+    return `iPhone (est. ${guessed.replace(/^iPhone\s+/i, "")})`;
+  }
+
+  if (/^iPad$/i.test(trimmed)) {
+    const guessed = IPAD_SCREEN_ESTIMATES[key];
+    if (!guessed) return trimmed;
+    return `iPad (est. ${guessed.replace(/^iPad\s+/i, "")})`;
+  }
+
+  return trimmed;
+}
+
+export function formatDeviceLabel(
+  brand: string | null | undefined,
+  model: string | null | undefined,
+  screen?: string | null,
+  dpr?: number | null
+): string | null {
+  const b = brand?.trim() || "";
+  const resolvedModel = estimateAppleDeviceModel(model, screen, dpr) ?? "";
+  if (!b && !resolvedModel) return null;
+  if (!b) return resolvedModel;
+  if (!resolvedModel) return b;
+  if (resolvedModel.toLowerCase().startsWith(b.toLowerCase())) {
+    return resolvedModel;
+  }
+  return `${b} ${resolvedModel}`;
 }
 
 function cleanHeader(value: string | null | undefined): string | null {
@@ -215,6 +344,7 @@ function parseUserAgentString(ua: string): ParsedDeviceInfo {
     browser_name: browserName,
     browser_version: browserVersion,
     screen: null,
+    dpr: null,
     user_agent: ua,
   };
 }
@@ -235,6 +365,7 @@ export function resolveDeviceInfo(
         browser_name: null,
         browser_version: null,
         screen: null,
+        dpr: null,
         user_agent: null,
       };
 
@@ -301,6 +432,23 @@ export function resolveDeviceInfo(
 
   if (clientHints?.screen) {
     parsed.screen = clientHints.screen.trim();
+  }
+
+  if (
+    typeof clientHints?.dpr === "number" &&
+    Number.isFinite(clientHints.dpr) &&
+    clientHints.dpr > 0
+  ) {
+    parsed.dpr = Math.round(clientHints.dpr * 100) / 100;
+  }
+
+  if (parsed.device_brand === "Apple" && parsed.device_model) {
+    const estimated = estimateAppleDeviceModel(
+      parsed.device_model,
+      parsed.screen,
+      parsed.dpr
+    );
+    if (estimated) parsed.device_model = estimated;
   }
 
   return parsed;

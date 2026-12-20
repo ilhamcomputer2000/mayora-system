@@ -33,6 +33,7 @@ const eventSchema = z.object({
       browserVersion: z.string().max(40).nullable().optional(),
       mobile: z.boolean().nullable().optional(),
       screen: z.string().max(32).nullable().optional(),
+      dpr: z.number().min(0.5).max(10).nullable().optional(),
     })
     .nullable()
     .optional(),
@@ -83,6 +84,7 @@ export async function POST(request: Request) {
     browser_name: device.browser_name,
     browser_version: device.browser_version,
     screen: device.screen,
+    device_dpr: device.dpr,
     user_agent: device.user_agent,
   };
 

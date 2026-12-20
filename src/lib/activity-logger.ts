@@ -33,6 +33,13 @@ export async function collectClientDeviceHints(): Promise<ClientDeviceHints> {
 
   try {
     hints.screen = `${window.screen.width}x${window.screen.height}`;
+    if (
+      typeof window.devicePixelRatio === "number" &&
+      Number.isFinite(window.devicePixelRatio) &&
+      window.devicePixelRatio > 0
+    ) {
+      hints.dpr = Math.round(window.devicePixelRatio * 100) / 100;
+    }
   } catch {
     // Abaikan error membaca ukuran layar
   }
