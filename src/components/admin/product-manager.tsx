@@ -42,6 +42,24 @@ import type { Product } from "@/types/database";
 
 type FilterMode = "all" | "duplicate" | "active" | "inactive";
 
+interface ImportProductRowResult {
+  row: number;
+  sku_baru: string;
+  nama_produk: string;
+  status: "created" | "skipped" | "failed";
+  message: string;
+}
+
+interface ImportProductResponse {
+  summary: {
+    total: number;
+    created: number;
+    skipped: number;
+    failed: number;
+  };
+  results: ImportProductRowResult[];
+}
+
 interface ProductFormState {
   id: string | null;
   sku_lama: string;
@@ -116,7 +134,14 @@ export function ProductManager({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [skipDuplicates, setSkipDuplicates] = useState(true);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importResult, setImportResult] = useState<ImportProductResponse | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Hitung frekuensi SKU baru untuk mendeteksi duplikat aktual + catatan Excel
   const duplicateSkuSet = useMemo(() => {
@@ -587,6 +612,43 @@ export function ProductManager({
     }
   }
 
+  async function handleImportProducts() {
+    if (!importFile || importing) return;
+    setImportError(null);
+    setImportResult(null);
+    setImporting(true);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", importFile);
+      formData.append("skipDuplicates", String(skipDuplicates));
+
+      const res = await fetch("/api/admin/products/import", {
+        method: "POST",
+        body: formData,
+      });
+      const json = (await res.json()) as ImportProductResponse & { error?: string };
+
+      if (!res.ok) {
+        setImportError(json.error ?? "Gagal memproses file import Excel.");
+        return;
+      }
+
+      setImportResult(json);
+      setImportFile(null);
+      if (importFileInputRef.current) {
+        importFileInputRef.current.value = "";
+      }
+      if (json.summary.created > 0) {
+        await refreshProducts();
+      }
+    } catch {
+      setImportError("Koneksi gagal saat mengunggah file import.");
+    } finally {
+      setImporting(false);
+    }
+  }
+
   async function handleConfirmDelete() {
     if (!deleteTarget || deleting) return;
     setDeleting(true);
@@ -659,6 +721,28 @@ export function ProductManager({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/api/admin/products/import-template"
+            className="pressable inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-[#CBD5E1] bg-white px-4 text-sm font-medium text-[#0F172A] hover:bg-[#F1F5F9]"
+          >
+            <Download className="h-4 w-4" strokeWidth={1.75} />
+            Template Import
+          </a>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setImportFile(null);
+              setImportError(null);
+              setImportResult(null);
+              if (importFileInputRef.current) {
+                importFileInputRef.current.value = "";
+              }
+              setImportOpen(true);
+            }}
+          >
+            <Upload className="h-4 w-4" strokeWidth={1.75} />
+            Import Produk
+          </Button>
           <a
             href={exportUrl}
             className="pressable inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-[#CBD5E1] bg-white px-4 text-sm font-medium text-[#0F172A] hover:bg-[#F1F5F9]"
@@ -1273,6 +1357,182 @@ export function ProductManager({
         target={previewTarget}
         onClose={() => setPreviewTarget(null)}
       />
+
+      {/* Dialog Import Produk Excel */}
+      <Dialog
+        open={importOpen}
+        onOpenChange={(open) => {
+          if (!open && !importing) setImportOpen(false);
+        }}
+      >
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Import Produk dari Excel (.xlsx)</DialogTitle>
+            <DialogDescription>
+              Unggah file Excel sesuai template untuk menambahkan banyak produk sekaligus (maks. 500 baris, 2 MB).
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="flex flex-col gap-2 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="text-xs text-[#475569]">
+                Belum punya formatnya? Unduh template Excel resmi berisi kolom &amp; petunjuk pengisian.
+              </div>
+              <a
+                href="/api/admin/products/import-template"
+                className="pressable inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-[#CBD5E1] bg-white px-3 text-xs font-medium text-[#0F172A] hover:bg-[#F1F5F9]"
+              >
+                <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Download Template
+              </a>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-[#475569]">
+                File Excel (.xlsx)
+              </label>
+              <input
+                ref={importFileInputRef}
+                type="file"
+                accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                onChange={(e) => {
+                  const nextFile = e.target.files?.[0] ?? null;
+                  setImportFile(nextFile);
+                  setImportError(null);
+                }}
+                className="block w-full cursor-pointer rounded-md border border-[#CBD5E1] bg-white text-sm text-[#0F172A] file:mr-3 file:border-0 file:border-r file:border-[#E2E8F0] file:bg-[#F8FAFC] file:px-3 file:py-2 file:text-xs file:font-medium file:text-[#0F172A] hover:file:bg-[#F1F5F9]"
+              />
+              {importFile && (
+                <p className="font-mono text-[11px] text-[#475569] tabular-nums">
+                  Dipilih: {importFile.name} ({formatFileSize(importFile.size)})
+                </p>
+              )}
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-[#0F172A]">
+              <input
+                type="checkbox"
+                checked={skipDuplicates}
+                onChange={(e) => setSkipDuplicates(e.target.checked)}
+                className="h-4 w-4 rounded border-[#CBD5E1] accent-[#0F766E]"
+              />
+              Lewati baris jika SKU Baru sudah ada di database atau ganda di dalam file
+            </label>
+
+            {importError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-[#FECDD3] bg-[#FFF1F2] p-3 text-xs text-[#BE123C]"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
+                <span>{importError}</span>
+              </div>
+            )}
+
+            {importResult && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-center">
+                    <p className="text-[11px] text-[#475569]">Total Baris</p>
+                    <p className="font-mono text-base font-semibold text-[#0F172A] tabular-nums">
+                      {importResult.summary.total}
+                    </p>
+                  </div>
+                  <div className="rounded-md border border-[#BBF7D0] bg-[#F0FDF4] p-2.5 text-center">
+                    <p className="text-[11px] text-[#15803D]">Berhasil</p>
+                    <p className="font-mono text-base font-semibold text-[#15803D] tabular-nums">
+                      {importResult.summary.created}
+                    </p>
+                  </div>
+                  <div className="rounded-md border border-[#FDE68A] bg-[#FFFBEB] p-2.5 text-center">
+                    <p className="text-[11px] text-[#B45309]">Dilewati</p>
+                    <p className="font-mono text-base font-semibold text-[#B45309] tabular-nums">
+                      {importResult.summary.skipped}
+                    </p>
+                  </div>
+                  <div className="rounded-md border border-[#FECDD3] bg-[#FFF1F2] p-2.5 text-center">
+                    <p className="text-[11px] text-[#BE123C]">Gagal</p>
+                    <p className="font-mono text-base font-semibold text-[#BE123C] tabular-nums">
+                      {importResult.summary.failed}
+                    </p>
+                  </div>
+                </div>
+
+                {importResult.results.length > 0 && (
+                  <div className="max-h-60 overflow-y-auto rounded-md border border-[#E2E8F0]">
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#475569]">
+                        <tr>
+                          <th className="px-2.5 py-2">Baris</th>
+                          <th className="px-2.5 py-2">SKU Baru</th>
+                          <th className="px-2.5 py-2">Nama Produk</th>
+                          <th className="px-2.5 py-2">Status</th>
+                          <th className="px-2.5 py-2">Keterangan</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E8F0]">
+                        {importResult.results.map((r) => (
+                          <tr key={`${r.row}-${r.sku_baru}`}>
+                            <td className="px-2.5 py-1.5 font-mono tabular-nums text-[#475569]">
+                              {r.row}
+                            </td>
+                            <td className="px-2.5 py-1.5 font-mono tabular-nums text-[#0F172A]">
+                              {r.sku_baru}
+                            </td>
+                            <td className="max-w-[180px] truncate px-2.5 py-1.5 text-[#0F172A]">
+                              {r.nama_produk}
+                            </td>
+                            <td className="px-2.5 py-1.5 whitespace-nowrap">
+                              <Badge
+                                variant={
+                                  r.status === "created"
+                                    ? "success"
+                                    : r.status === "skipped"
+                                      ? "request"
+                                      : "danger"
+                                }
+                              >
+                                {r.status === "created"
+                                  ? "Berhasil"
+                                  : r.status === "skipped"
+                                    ? "Dilewati"
+                                    : "Gagal"}
+                              </Badge>
+                            </td>
+                            <td className="px-2.5 py-1.5 text-[#475569]">
+                              {r.message}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 border-t border-[#E2E8F0] pt-3">
+              <Button
+                variant="outline"
+                onClick={() => setImportOpen(false)}
+                disabled={importing}
+              >
+                Tutup
+              </Button>
+              <Button
+                variant="sales"
+                onClick={() => void handleImportProducts()}
+                disabled={!importFile || importing}
+              >
+                {importing && (
+                  <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+                )}
+                Mulai Import
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Dialog Konfirmasi Hapus Massal Produk */}
       <Dialog
