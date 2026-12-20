@@ -133,6 +133,13 @@ export const bulkDeleteTransactionsSchema = z.object({
     .max(200, "Maksimal 200 transaksi dapat dihapus sekaligus"),
 });
 
+export const bulkDeleteUsersSchema = z.object({
+  ids: z
+    .array(z.string().uuid("ID akun tidak valid"))
+    .min(1, "Pilih minimal 1 akun untuk dihapus")
+    .max(100, "Maksimal 100 akun dapat dihapus sekaligus"),
+});
+
 export const createUserSchema = z.object({
   email: z.string().trim().email("Format email tidak valid"),
   password: z

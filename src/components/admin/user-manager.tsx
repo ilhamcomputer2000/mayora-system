@@ -12,6 +12,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
@@ -105,6 +106,13 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importResult, setImportResult] = useState<ImportResponse | null>(null);
+
+  // Seleksi & hapus akun
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [deleteTarget, setDeleteTarget] = useState<AdminUserRow | null>(null);
+  const [deletingOne, setDeletingOne] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -375,6 +383,187 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
     [filteredUsers, page, pageSize]
   );
 
+  const deletableFilteredUsers = useMemo(
+    () => filteredUsers.filter((u) => u.id !== currentAdminId),
+    [filteredUsers, currentAdminId]
+  );
+
+  const deletablePageUsers = useMemo(
+    () => paginatedUsers.filter((u) => u.id !== currentAdminId),
+    [paginatedUsers, currentAdminId]
+  );
+
+  const selectedUsers = useMemo(
+    () => deletableFilteredUsers.filter((u) => selectedIds.has(u.id)),
+    [deletableFilteredUsers, selectedIds]
+  );
+
+  const allPageSelected =
+    deletablePageUsers.length > 0 &&
+    deletablePageUsers.every((u) => selectedIds.has(u.id));
+
+  const somePageSelected =
+    deletablePageUsers.some((u) => selectedIds.has(u.id)) && !allPageSelected;
+
+  const allFilteredSelected =
+    deletableFilteredUsers.length > 0 &&
+    selectedUsers.length === deletableFilteredUsers.length;
+
+  function clearSelection() {
+    setSelectedIds(new Set());
+  }
+
+  function toggleSelectOne(userId: string) {
+    if (userId === currentAdminId) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(userId)) next.delete(userId);
+      else next.add(userId);
+      return next;
+    });
+  }
+
+  function toggleSelectPage() {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        for (const u of deletablePageUsers) next.delete(u.id);
+      } else {
+        for (const u of deletablePageUsers) next.add(u.id);
+      }
+      return next;
+    });
+  }
+
+  function selectAllFiltered() {
+    setSelectedIds(new Set(deletableFilteredUsers.map((u) => u.id)));
+  }
+
+  async function handleConfirmDeleteOne() {
+    if (!deleteTarget || deletingOne) return;
+    setDeletingOne(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/admin/users/${deleteTarget.id}`, {
+        method: "DELETE",
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setDeleteTarget(null);
+        setFeedback({
+          kind: "error",
+          text: json.error ?? "Gagal menghapus akun.",
+        });
+        return;
+      }
+
+      const deletedName = deleteTarget.full_name;
+      const deletedId = deleteTarget.id;
+      setDeleteTarget(null);
+      setSelectedIds((prev) => {
+        if (!prev.has(deletedId)) return prev;
+        const next = new Set(prev);
+        next.delete(deletedId);
+        return next;
+      });
+      setFeedback({
+        kind: "success",
+        text: `Akun "${deletedName}" berhasil dihapus.`,
+      });
+      await loadUsers();
+      router.refresh();
+    } catch {
+      setDeleteTarget(null);
+      setFeedback({
+        kind: "error",
+        text: "Koneksi gagal saat menghapus akun.",
+      });
+    } finally {
+      setDeletingOne(false);
+    }
+  }
+
+  async function handleConfirmBulkDelete() {
+    if (selectedUsers.length === 0 || bulkDeleting) return;
+    setBulkDeleting(true);
+    setFeedback(null);
+
+    try {
+      const res = await fetch("/api/admin/users/bulk-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedUsers.map((u) => u.id) }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        deletedCount?: number;
+        blocked?: Array<{ id: string; full_name: string; reason: string }>;
+        failed?: Array<{ id: string; full_name: string; message: string }>;
+      };
+
+      if (!res.ok) {
+        setBulkDeleteOpen(false);
+        setFeedback({
+          kind: "error",
+          text: json.error ?? "Gagal menghapus akun terpilih.",
+        });
+        return;
+      }
+
+      const deletedCount = json.deletedCount ?? 0;
+      const blocked = json.blocked ?? [];
+      const failed = json.failed ?? [];
+      const blockedNames = blocked
+        .slice(0, 4)
+        .map((b) => b.full_name)
+        .join(", ");
+      const blockedSuffix =
+        blocked.length > 4 ? `, dan ${blocked.length - 4} lainnya` : "";
+
+      setBulkDeleteOpen(false);
+      clearSelection();
+
+      if (deletedCount > 0 && blocked.length === 0 && failed.length === 0) {
+        setFeedback({
+          kind: "success",
+          text: `Berhasil menghapus ${deletedCount} akun terpilih.`,
+        });
+      } else if (deletedCount > 0) {
+        const parts = [`Berhasil menghapus ${deletedCount} akun.`];
+        if (blocked.length > 0) {
+          parts.push(
+            `${blocked.length} akun dilewati karena sudah punya riwayat transaksi (${blockedNames}${blockedSuffix}). Gunakan Nonaktifkan sebagai gantinya.`
+          );
+        }
+        if (failed.length > 0) {
+          parts.push(`${failed.length} akun gagal dihapus.`);
+        }
+        setFeedback({ kind: "error", text: parts.join(" ") });
+      } else if (blocked.length > 0) {
+        setFeedback({
+          kind: "error",
+          text: `Tidak ada akun yang dihapus. ${blocked.length} akun sudah memiliki riwayat transaksi (${blockedNames}${blockedSuffix}). Gunakan Nonaktifkan sebagai gantinya.`,
+        });
+      } else {
+        setFeedback({
+          kind: "error",
+          text: "Tidak ada akun yang berhasil dihapus.",
+        });
+      }
+
+      await loadUsers();
+      router.refresh();
+    } catch {
+      setBulkDeleteOpen(false);
+      setFeedback({
+        kind: "error",
+        text: "Koneksi gagal saat menghapus akun terpilih.",
+      });
+    } finally {
+      setBulkDeleting(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -455,6 +644,7 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
             onChange={(e) => {
               setSearch(e.target.value);
               setPage(1);
+              clearSelection();
             }}
             placeholder="Cari nama, email, role, atau status..."
             className="h-10 pl-9 pr-9"
@@ -465,6 +655,7 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
               onClick={() => {
                 setSearch("");
                 setPage(1);
+                clearSelection();
               }}
               aria-label="Hapus pencarian"
               className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
@@ -490,6 +681,7 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
               onClick={() => {
                 setFilterMode(item.key);
                 setPage(1);
+                clearSelection();
               }}
               className={cn(
                 "h-9 rounded-md border px-3 text-xs font-medium transition-colors cursor-pointer tabular-nums",
@@ -504,11 +696,68 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
         </div>
       </div>
 
+      {/* Bar Aksi Seleksi Massal Akun */}
+      {selectedUsers.length > 0 && (
+        <div
+          role="region"
+          aria-label="Aksi akun terpilih"
+          className="flex flex-col gap-2 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#881337]">
+            <span className="font-semibold tabular-nums">
+              {selectedUsers.length} akun dipilih
+            </span>
+            {!allFilteredSelected &&
+              deletableFilteredUsers.length > deletablePageUsers.length && (
+                <button
+                  type="button"
+                  onClick={selectAllFiltered}
+                  className="font-medium text-[#0F766E] underline underline-offset-2 hover:text-[#115E59] cursor-pointer tabular-nums"
+                >
+                  Pilih semua {deletableFilteredUsers.length} akun
+                </button>
+              )}
+            <button
+              type="button"
+              onClick={clearSelection}
+              className="font-medium text-[#475569] underline underline-offset-2 hover:text-[#0F172A] cursor-pointer"
+            >
+              Batalkan pilihan
+            </button>
+          </div>
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={() => {
+              setFeedback(null);
+              setBulkDeleteOpen(true);
+            }}
+            disabled={bulkDeleting}
+          >
+            <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+            Hapus Terpilih ({selectedUsers.length})
+          </Button>
+        </div>
+      )}
+
       <div className="overflow-hidden rounded-lg border border-[#E2E8F0] bg-white">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-medium text-[#475569]">
+                <th className="w-10 px-3 py-3">
+                  <input
+                    type="checkbox"
+                    checked={allPageSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = somePageSelected;
+                    }}
+                    onChange={toggleSelectPage}
+                    disabled={deletablePageUsers.length === 0}
+                    aria-label="Pilih semua akun di halaman ini"
+                    className="h-4 w-4 rounded border-[#CBD5E1] accent-[#0F766E] cursor-pointer align-middle disabled:cursor-not-allowed"
+                  />
+                </th>
                 <th className="px-3 py-3 whitespace-nowrap">Nama Lengkap</th>
                 <th className="px-3 py-3 whitespace-nowrap">Email</th>
                 <th className="px-3 py-3 whitespace-nowrap">Role</th>
@@ -521,13 +770,13 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
             <tbody className="divide-y divide-[#E2E8F0]">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-sm text-[#475569]">
+                  <td colSpan={8} className="px-4 py-10 text-center text-sm text-[#475569]">
                     <Loader2 className="mx-auto h-5 w-5 animate-spin text-[#64748B]" strokeWidth={1.75} />
                   </td>
                 </tr>
               ) : filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-sm text-[#475569]">
+                  <td colSpan={8} className="px-4 py-10 text-center text-sm text-[#475569]">
                     {users.length === 0
                       ? "Belum ada akun terdaftar."
                       : "Tidak ada akun yang cocok dengan pencarian atau filter saat ini."}
@@ -536,8 +785,25 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
               ) : (
                 paginatedUsers.map((u) => {
                   const isSelf = u.id === currentAdminId;
+                  const isSelected = selectedIds.has(u.id);
                   return (
-                    <tr key={u.id} className="hover:bg-[#F8FAFC]">
+                    <tr
+                      key={u.id}
+                      className={cn(
+                        "hover:bg-[#F8FAFC]",
+                        isSelected && "bg-[#F0FDFA]/80 hover:bg-[#F0FDFA]"
+                      )}
+                    >
+                      <td className="w-10 px-3 py-3">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          disabled={isSelf}
+                          onChange={() => toggleSelectOne(u.id)}
+                          aria-label={`Pilih akun ${u.full_name}`}
+                          className="h-4 w-4 rounded border-[#CBD5E1] accent-[#0F766E] cursor-pointer align-middle disabled:opacity-40 disabled:cursor-not-allowed"
+                        />
+                      </td>
                       <td className="px-3 py-3 font-medium text-[#0F172A]">
                         {u.full_name}
                         {isSelf && (
@@ -589,13 +855,28 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
                             <span className="xl:hidden">Reset</span>
                           </Button>
                           {!isSelf && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => void handleToggleActive(u)}
-                            >
-                              {u.is_active ? "Nonaktifkan" : "Aktifkan"}
-                            </Button>
+                            <>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => void handleToggleActive(u)}
+                              >
+                                {u.is_active ? "Nonaktifkan" : "Aktifkan"}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-8 w-8 px-0 text-[#BE123C] hover:bg-[#FFF1F2] hover:text-[#BE123C]"
+                                onClick={() => {
+                                  setFeedback(null);
+                                  setDeleteTarget(u);
+                                }}
+                                aria-label={`Hapus akun ${u.full_name}`}
+                                title={`Hapus akun ${u.full_name}`}
+                              >
+                                <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                              </Button>
+                            </>
                           )}
                         </div>
                       </td>
@@ -969,6 +1250,108 @@ export function UserManager({ currentAdminId }: { currentAdminId: string }) {
               </div>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+      {/* Modal Konfirmasi Hapus 1 Akun */}
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(o) => {
+          if (!o && !deletingOne) setDeleteTarget(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          {deleteTarget && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Hapus Akun?</DialogTitle>
+                <DialogDescription>
+                  Akun <strong>{deleteTarget.full_name}</strong> (
+                  {deleteTarget.email ?? "-"}) akan dihapus permanen dari sistem.
+                </DialogDescription>
+              </DialogHeader>
+              <p className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-xs text-[#475569]">
+                Catatan: Jika akun sudah memiliki riwayat transaksi Sales, penghapusan permanen akan ditolak untuk menjaga data laporan. Gunakan <strong>Nonaktifkan</strong> bila hanya ingin memblokir login.
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
+                <Button
+                  variant="outline"
+                  onClick={() => setDeleteTarget(null)}
+                  disabled={deletingOne}
+                >
+                  Batal
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={() => void handleConfirmDeleteOne()}
+                  disabled={deletingOne}
+                >
+                  {deletingOne && (
+                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+                  )}
+                  Hapus Permanen
+                </Button>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Konfirmasi Hapus Massal Akun */}
+      <Dialog
+        open={bulkDeleteOpen}
+        onOpenChange={(o) => {
+          if (!o && !bulkDeleting) setBulkDeleteOpen(false);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              Hapus {selectedUsers.length} Akun Terpilih?
+            </DialogTitle>
+            <DialogDescription>
+              Akun berikut akan dihapus permanen dari sistem (akun Anda sendiri tidak ikut dihapus).
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-48 space-y-1.5 overflow-y-auto rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-xs">
+            {selectedUsers.slice(0, 8).map((u) => (
+              <li
+                key={u.id}
+                className="flex items-baseline justify-between gap-2 text-[#0F172A]"
+              >
+                <span className="truncate font-medium">{u.full_name}</span>
+                <span className="truncate text-[11px] text-[#475569]">
+                  {u.email ?? "-"}
+                </span>
+              </li>
+            ))}
+            {selectedUsers.length > 8 && (
+              <li className="pt-1 text-[11px] font-medium text-[#475569] tabular-nums">
+                ...dan {selectedUsers.length - 8} akun lainnya
+              </li>
+            )}
+          </ul>
+          <p className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-xs text-[#475569]">
+            Catatan: Akun yang sudah memiliki riwayat transaksi akan dilewati otomatis untuk menjaga keutuhan laporan. Gunakan <strong>Nonaktifkan</strong> sebagai gantinya.
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setBulkDeleteOpen(false)}
+              disabled={bulkDeleting}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => void handleConfirmBulkDelete()}
+              disabled={bulkDeleting}
+            >
+              {bulkDeleting && (
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+              )}
+              Hapus Permanen ({selectedUsers.length})
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

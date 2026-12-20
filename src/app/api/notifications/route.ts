@@ -168,6 +168,18 @@ function formatAuditNotification(
         accent: "request",
       };
     }
+    case "DELETE_USER": {
+      const fullName = pickString(before, "full_name") ?? "Akun";
+      return {
+        id: `audit-${row.id}`,
+        category: "akun",
+        title: "Akun Dihapus",
+        description: `${actorName} menghapus akun ${fullName}.`,
+        href: "/admin/users",
+        created_at: row.created_at,
+        accent: "danger",
+      };
+    }
     case "IMPORT_USERS": {
       const createdVal = after?.created;
       const createdNum = typeof createdVal === "number" ? createdVal : 0;

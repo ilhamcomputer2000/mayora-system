@@ -159,3 +159,84 @@ export async function PATCH(
     );
   }
 }
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await getApiAdmin();
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.message }, { status: auth.status });
+  }
+
+  const { id } = await context.params;
+  const parsedId = idParamSchema.safeParse(id);
+  if (!parsedId.success) {
+    return NextResponse.json({ error: "ID akun tidak valid." }, { status: 400 });
+  }
+
+  if (parsedId.data === auth.ctx.userId) {
+    return NextResponse.json(
+      { error: "Anda tidak dapat menghapus akun Anda sendiri." },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const adminClient = createAdminClient();
+    const [{ data: beforeProfile }, { data: beforeAuth }, { count: trxCount }] =
+      await Promise.all([
+        adminClient
+          .from("profiles")
+          .select("id, full_name, role, is_active, created_at, updated_at")
+          .eq("id", parsedId.data)
+          .maybeSingle(),
+        adminClient.auth.admin.getUserById(parsedId.data),
+        adminClient
+          .from("transactions")
+          .select("id", { count: "exact", head: true })
+          .eq("sales_user_id", parsedId.data),
+      ]);
+
+    if (!beforeProfile && !beforeAuth?.user) {
+      return NextResponse.json({ error: "Akun tidak ditemukan." }, { status: 404 });
+    }
+
+    if ((trxCount ?? 0) > 0) {
+      return NextResponse.json(
+        {
+          error: `Akun "${beforeProfile?.full_name ?? "ini"}" sudah memiliki ${trxCount} riwayat transaksi sehingga tidak dapat dihapus permanen. Gunakan tombol Nonaktifkan sebagai gantinya.`,
+        },
+        { status: 409 }
+      );
+    }
+
+    const { error: deleteErr } = await adminClient.auth.admin.deleteUser(parsedId.data);
+    if (deleteErr) {
+      return NextResponse.json(
+        { error: `Gagal menghapus akun: ${deleteErr.message}` },
+        { status: 500 }
+      );
+    }
+
+    await adminClient.from("audit_logs").insert({
+      actor_id: auth.ctx.userId,
+      action: "DELETE_USER",
+      entity_type: "profiles",
+      entity_id: parsedId.data,
+      before_data: {
+        ...(beforeProfile ?? { id: parsedId.data }),
+        email: beforeAuth?.user?.email ?? null,
+      },
+      after_data: null,
+    });
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("Delete user error:", err);
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Gagal menghapus akun." },
+      { status: 500 }
+    );
+  }
+}
