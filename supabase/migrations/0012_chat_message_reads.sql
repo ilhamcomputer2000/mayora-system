@@ -18,10 +18,22 @@ CREATE INDEX IF NOT EXISTS idx_chat_message_reads_user
 ALTER TABLE public.chat_message_reads ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS chat_message_reads_select_active ON public.chat_message_reads;
-CREATE POLICY chat_message_reads_select_active
+DROP POLICY IF EXISTS chat_message_reads_select_sender_or_self ON public.chat_message_reads;
+CREATE POLICY chat_message_reads_select_sender_or_self
   ON public.chat_message_reads FOR SELECT
   TO authenticated
-  USING (public.is_active_user());
+  USING (
+    public.is_active_user()
+    AND (
+      user_id = auth.uid()
+      OR EXISTS (
+        SELECT 1
+        FROM public.chat_messages m
+        WHERE m.id = chat_message_reads.message_id
+          AND m.sender_id = auth.uid()
+      )
+    )
+  );
 
 DROP POLICY IF EXISTS chat_message_reads_insert_self ON public.chat_message_reads;
 CREATE POLICY chat_message_reads_insert_self

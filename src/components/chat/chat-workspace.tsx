@@ -294,6 +294,11 @@ export function ChatWorkspace() {
     return map;
   }, [messages]);
 
+  const messageMapRef = useRef<Map<string, ChatMessage>>(new Map());
+  useEffect(() => {
+    messageMapRef.current = messageMap;
+  }, [messageMap]);
+
   const filteredContacts = useMemo(() => {
     const q = normalizeSearch(contactSearch);
     return contacts
@@ -590,7 +595,10 @@ export function ChatWorkspace() {
 
       if (room.type === "group") {
         markGroupRead();
-        void loadGroupReads(sorted.map((m) => m.id));
+        const ownGroupIds = sorted
+          .filter((m) => m.sender_id === currentUser.id)
+          .map((m) => m.id);
+        void loadGroupReads(ownGroupIds);
       } else {
         setGroupReadsByMsg({});
         void markDirectRead(room.peer.id);
@@ -611,6 +619,9 @@ export function ChatWorkspace() {
         (payload) => {
           const row = payload.new as ChatMessageRead | undefined;
           if (!row?.message_id || !row?.user_id) return;
+          // Hanya tampilkan & simpan status baca untuk pesan milik sendiri
+          const targetMsg = messageMapRef.current.get(row.message_id);
+          if (targetMsg && targetMsg.sender_id !== currentUser.id) return;
           setReadsSchemaMissing(false);
           setGroupReadsByMsg((prev) => {
             const existing = prev[row.message_id] ?? [];
@@ -1559,15 +1570,17 @@ export function ChatWorkspace() {
 
                       {!msg.is_deleted && (
                         <div className="flex items-center gap-0.5 opacity-100 md:opacity-0 md:transition-opacity md:group-hover:opacity-100">
-                          <button
-                            type="button"
-                            onClick={() => setInfoMsg(msg)}
-                            title="Info & status baca pesan"
-                            aria-label="Info & status baca pesan"
-                            className="flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F766E] cursor-pointer"
-                          >
-                            <Info className="h-3 w-3" strokeWidth={1.75} />
-                          </button>
+                          {isOwn && (
+                            <button
+                              type="button"
+                              onClick={() => setInfoMsg(msg)}
+                              title="Info & status baca pesan"
+                              aria-label="Info & status baca pesan"
+                              className="flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F766E] cursor-pointer"
+                            >
+                              <Info className="h-3 w-3" strokeWidth={1.75} />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -1912,15 +1925,15 @@ export function ChatWorkspace() {
         </DialogContent>
       </Dialog>
 
-      {/* Modal Info Pesan (siapa saja yang membaca + tanggal, bulan, tahun, & jam WIB) */}
+      {/* Modal Info Pesan (khusus pengirim: siapa saja yang membaca + tanggal, bulan, tahun, & jam WIB) */}
       <Dialog
-        open={infoMsg !== null}
+        open={infoMsg !== null && infoMsg.sender_id === currentUser.id}
         onOpenChange={(open) => {
           if (!open) setInfoMsg(null);
         }}
       >
         <DialogContent className="max-w-md">
-          {infoMsg && (() => {
+          {infoMsg && infoMsg.sender_id === currentUser.id && (() => {
             const liveMsg = messageMap.get(infoMsg.id) ?? infoMsg;
             const infoSender = contactMap.get(liveMsg.sender_id);
             const isGroupInfo = liveMsg.room_type === "group";
