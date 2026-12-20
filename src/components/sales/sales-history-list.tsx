@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -12,9 +13,12 @@ import {
   Copy,
   ExternalLink,
   FileText,
+  Loader2,
   Lock,
   MessageCircle,
+  MessageSquare,
 } from "lucide-react";
+import { useMessenger } from "@/components/chat/messenger-provider";
 import { createClient } from "@/lib/supabase/client";
 import { usePageVisible } from "@/lib/use-page-visible";
 import {
@@ -33,7 +37,11 @@ import {
 } from "@/lib/whatsapp";
 import { Badge } from "@/components/ui/badge";
 import type { RequestFulfillmentInfo } from "@/lib/request-status";
-import type { TransactionType, TransactionWithItems } from "@/types/database";
+import type {
+  ChatContact,
+  TransactionType,
+  TransactionWithItems,
+} from "@/types/database";
 
 type PeriodFilter = "today" | "week" | "month" | "year" | "all";
 type TypeFilter = "all" | TransactionType;
@@ -58,6 +66,7 @@ export function SalesHistoryList({
   productPriceMap?: Record<string, number>;
 }) {
   const router = useRouter();
+  const { currentUser, contacts: chatContacts } = useMessenger();
   const instanceId = useId();
   const isPageVisible = usePageVisible();
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -109,9 +118,129 @@ export function SalesHistoryList({
   );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copyErrorId, setCopyErrorId] = useState<string | null>(null);
+  const [sendingChatId, setSendingChatId] = useState<string | null>(null);
+  const [sentChatIds, setSentChatIds] = useState<Record<string, string[]>>({});
+  const [chatErrorById, setChatErrorById] = useState<Record<string, string>>({});
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [copiedSelected, setCopiedSelected] = useState(false);
   const [copySelectedError, setCopySelectedError] = useState(false);
+  const [sendingSelectedChat, setSendingSelectedChat] = useState(false);
+  const [sentSelectedChat, setSentSelectedChat] = useState<string[] | null>(null);
+  const [selectedChatError, setSelectedChatError] = useState<string | null>(null);
+
+  const chatHref = currentUser.role === "admin" ? "/admin/chat" : "/chat";
+
+  async function resolveAdminChatTargets(): Promise<ChatContact[]> {
+    let targets = chatContacts.filter(
+      (c) => c.role === "admin" && c.id !== currentUser.id
+    );
+    if (targets.length === 0) {
+      const res = await fetch("/api/chat/contacts", { cache: "no-store" });
+      if (res.ok) {
+        const json = (await res.json()) as { contacts?: ChatContact[] };
+        targets = (json.contacts ?? []).filter(
+          (c) => c.role === "admin" && c.id !== currentUser.id
+        );
+      }
+    }
+    return targets;
+  }
+
+  async function sendTextToAdminChat(rawMessage: string): Promise<{
+    ok: boolean;
+    adminNames?: string[];
+    error?: string;
+  }> {
+    const adminTargets = await resolveAdminChatTargets();
+    if (adminTargets.length === 0) {
+      return {
+        ok: false,
+        error: "Belum ada akun Admin aktif yang tersedia untuk menerima chat.",
+      };
+    }
+
+    const cleaned = rawMessage.replace(/\*/g, "").trim();
+    const bodyText =
+      cleaned.length > 2000
+        ? `${cleaned.slice(0, 1980).trimEnd()}\n... (terpotong)`
+        : cleaned;
+
+    const rows = adminTargets.map((admin) => ({
+      room_type: "direct" as const,
+      sender_id: currentUser.id,
+      recipient_id: admin.id,
+      message_type: "text" as const,
+      body: bodyText,
+    }));
+
+    const supabase = createClient();
+    const { error } = await supabase.from("chat_messages").insert(rows);
+    if (error) {
+      return {
+        ok: false,
+        error: error.message || "Gagal mengirim pesan ke chat Admin.",
+      };
+    }
+
+    return {
+      ok: true,
+      adminNames: adminTargets.map((a) => a.full_name),
+    };
+  }
+
+  async function handleSendOneToAdminChat(trxId: string, message: string) {
+    if (sendingChatId || sentChatIds[trxId]) return;
+    setSendingChatId(trxId);
+    setChatErrorById((prev) => {
+      if (!prev[trxId]) return prev;
+      const next = { ...prev };
+      delete next[trxId];
+      return next;
+    });
+
+    try {
+      const result = await sendTextToAdminChat(message);
+      if (!result.ok) {
+        setChatErrorById((prev) => ({
+          ...prev,
+          [trxId]: result.error ?? "Gagal mengirim pesan ke chat Admin.",
+        }));
+        return;
+      }
+      setSentChatIds((prev) => ({
+        ...prev,
+        [trxId]: result.adminNames ?? [],
+      }));
+    } catch {
+      setChatErrorById((prev) => ({
+        ...prev,
+        [trxId]: "Koneksi gagal saat mengirim pesan ke chat Admin.",
+      }));
+    } finally {
+      setSendingChatId(null);
+    }
+  }
+
+  async function handleSendSelectedToAdminChat(message: string) {
+    if (sendingSelectedChat || sentSelectedChat) return;
+    setSendingSelectedChat(true);
+    setSelectedChatError(null);
+
+    try {
+      const result = await sendTextToAdminChat(message);
+      if (!result.ok) {
+        setSelectedChatError(
+          result.error ?? "Gagal mengirim pesan ke chat Admin."
+        );
+        return;
+      }
+      setSentSelectedChat(result.adminNames ?? []);
+    } catch {
+      setSelectedChatError("Koneksi gagal saat mengirim pesan ke chat Admin.");
+    } finally {
+      setSendingSelectedChat(false);
+    }
+  }
 
   async function handleCopyWaText(trxId: string, message: string) {
     setCopyErrorId(null);
@@ -256,10 +385,14 @@ export function SalesHistoryList({
     setSelectedIds(new Set());
     setCopiedSelected(false);
     setCopySelectedError(false);
+    setSentSelectedChat(null);
+    setSelectedChatError(null);
   }
 
   function toggleSelectOne(trxId: string) {
     setCopySelectedError(false);
+    setSentSelectedChat(null);
+    setSelectedChatError(null);
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(trxId)) next.delete(trxId);
@@ -270,6 +403,8 @@ export function SalesHistoryList({
 
   function toggleSelectAllVisible() {
     setCopySelectedError(false);
+    setSentSelectedChat(null);
+    setSelectedChatError(null);
     if (allVisibleSelected) {
       clearSelection();
     } else {
@@ -470,6 +605,36 @@ export function SalesHistoryList({
 
               {selectedSummary.count > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleSendSelectedToAdminChat(selectedWaMessage)
+                    }
+                    disabled={sendingSelectedChat || Boolean(sentSelectedChat)}
+                    className={cn(
+                      "pressable inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-xs font-medium whitespace-nowrap cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed",
+                      sentSelectedChat
+                        ? "border border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+                        : "bg-[#0F766E] text-white hover:bg-[#115E59]"
+                    )}
+                  >
+                    {sendingSelectedChat ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+                        Mengirim...
+                      </>
+                    ) : sentSelectedChat ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                        Terkirim ke Chat ({formatNumber(selectedSummary.count)})
+                      </>
+                    ) : (
+                      <>
+                        <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        Kirim ke Chat Admin ({formatNumber(selectedSummary.count)})
+                      </>
+                    )}
+                  </button>
                   <a
                     href={buildWhatsAppShareUrl(selectedWaMessage)}
                     target="_blank"
@@ -516,6 +681,32 @@ export function SalesHistoryList({
               <p className="mt-2 text-[11px] text-[#BE123C]">
                 Browser tidak mengizinkan salin otomatis. Silakan gunakan tombol Kirim ke WA Admin.
               </p>
+            )}
+            {selectedChatError && (
+              <p className="mt-2 flex items-center gap-1.5 text-[11px] text-[#BE123C]">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                <span>{selectedChatError}</span>
+              </p>
+            )}
+            {sentSelectedChat && (
+              <div
+                role="status"
+                className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-2.5 py-1.5 text-[11px] text-[#15803D]"
+              >
+                <span className="flex items-center gap-1.5 font-medium">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                  Laporan terpilih terkirim ke chat Admin
+                  {sentSelectedChat.length > 0
+                    ? ` (${sentSelectedChat.join(", ")})`
+                    : ""}
+                </span>
+                <Link
+                  href={chatHref}
+                  className="font-semibold underline underline-offset-2 hover:opacity-80"
+                >
+                  Buka Chat
+                </Link>
+              </div>
             )}
           </div>
 
@@ -787,8 +978,49 @@ export function SalesHistoryList({
                           hasAttachment: Boolean(trx.attachment_key),
                         });
                         const isCopied = copiedId === trx.id;
+                        const isSendingChat = sendingChatId === trx.id;
+                        const sentAdmins = sentChatIds[trx.id];
                         return (
                           <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleSendOneToAdminChat(trx.id, waMessage)
+                              }
+                              disabled={isSendingChat || Boolean(sentAdmins)}
+                              className={cn(
+                                "pressable inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed",
+                                sentAdmins
+                                  ? "border border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+                                  : "bg-[#0F766E] text-white hover:bg-[#115E59]"
+                              )}
+                            >
+                              {isSendingChat ? (
+                                <>
+                                  <Loader2
+                                    className="h-3.5 w-3.5 animate-spin"
+                                    strokeWidth={1.75}
+                                  />
+                                  Mengirim...
+                                </>
+                              ) : sentAdmins ? (
+                                <>
+                                  <Check
+                                    className="h-3.5 w-3.5"
+                                    strokeWidth={2}
+                                  />
+                                  Terkirim ke Chat Admin
+                                </>
+                              ) : (
+                                <>
+                                  <MessageSquare
+                                    className="h-3.5 w-3.5"
+                                    strokeWidth={1.75}
+                                  />
+                                  Kirim Chat Admin
+                                </>
+                              )}
+                            </button>
                             <a
                               href={buildWhatsAppShareUrl(waMessage)}
                               target="_blank"
@@ -855,6 +1087,32 @@ export function SalesHistoryList({
                       <p className="text-[11px] text-[#BE123C]">
                         Browser tidak mengizinkan salin otomatis. Silakan tekan tombol Kirim ke WhatsApp atau salin manual.
                       </p>
+                    )}
+                    {chatErrorById[trx.id] && (
+                      <p className="flex items-center gap-1.5 text-[11px] text-[#BE123C]">
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                        <span>{chatErrorById[trx.id]}</span>
+                      </p>
+                    )}
+                    {sentChatIds[trx.id] && (
+                      <div
+                        role="status"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-2.5 py-1.5 text-[11px] text-[#15803D]"
+                      >
+                        <span className="flex items-center gap-1.5 font-medium">
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                          Terkirim ke chat Admin
+                          {sentChatIds[trx.id].length > 0
+                            ? ` (${sentChatIds[trx.id].join(", ")})`
+                            : ""}
+                        </span>
+                        <Link
+                          href={chatHref}
+                          className="font-semibold underline underline-offset-2 hover:opacity-80"
+                        >
+                          Buka Chat
+                        </Link>
+                      </div>
                     )}
                   </div>
                 )}
