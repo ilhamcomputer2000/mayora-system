@@ -1,5 +1,6 @@
 import Image from "next/image";
 import { EnvSetupNotice } from "@/components/layout/env-warning-banner";
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { LoginForm } from "@/components/auth/login-form";
 import { isSupabaseServerConfigured } from "@/lib/supabase/server";
 
@@ -14,7 +15,10 @@ export default async function LoginPage({
   const configured = isSupabaseServerConfigured();
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-[#F8FAFC] px-4 py-8">
+    <main className="relative flex min-h-screen flex-col items-center justify-center bg-[#F8FAFC] px-4 py-8">
+      <div className="absolute right-4 top-4">
+        <ThemeToggle showLabel />
+      </div>
       <div className="animate-page-enter w-full max-w-sm">
         <div className="mb-6 flex flex-col items-center text-center">
           <div className="mb-3 flex items-center justify-center">
@@ -24,7 +28,7 @@ export default async function LoginPage({
               width={160}
               height={132}
               priority
-              className="h-28 w-auto object-contain"
+              className="logo-surface h-28 w-auto object-contain"
             />
           </div>
           <h1 className="text-lg font-semibold leading-tight text-[#0F172A]">

@@ -184,3 +184,298 @@ textarea {
     transform: none !important;
   }
 }
+
+/* ============================================================
+   Dark Mode Theme (aktif saat html.dark diaktifkan oleh toggle)
+   Mode original (terang) tetap 100% tidak berubah saat OFF.
+   ============================================================ */
+
+html.dark {
+  color-scheme: dark;
+  --bg-app: #0b1120;
+  --bg-surface: #111827;
+  --border-subtle: #243044;
+  --border-input: #334155;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --sales-primary: #14b8a6;
+  --sales-hover: #0d9488;
+  --sales-tint: rgba(15, 118, 110, 0.18);
+  --sales-border: rgba(45, 212, 191, 0.38);
+  --request-primary: #f59e0b;
+  --request-hover: #d97706;
+  --request-tint: rgba(180, 83, 9, 0.2);
+  --request-border: rgba(251, 191, 36, 0.42);
+  --danger-primary: #fb7185;
+  --danger-hover: #f43f5e;
+}
+
+/* Latar permukaan netral */
+html.dark .bg-white {
+  background-color: #111827;
+}
+
+html.dark .bg-white\/80 {
+  background-color: #1e293b;
+}
+
+html.dark .bg-\[\#F8FAFC\] {
+  background-color: #0b1120;
+}
+
+html.dark table thead .bg-\[\#F8FAFC\],
+html.dark table thead tr.bg-\[\#F8FAFC\],
+html.dark table tfoot tr.bg-\[\#F8FAFC\],
+html.dark .bg-white .bg-\[\#F8FAFC\],
+html.dark .dialog-content .bg-\[\#F8FAFC\] {
+  background-color: #172033;
+}
+
+html.dark .bg-\[\#F8FAFC\]\/60 {
+  background-color: rgba(30, 41, 59, 0.5);
+}
+
+html.dark .bg-\[\#F1F5F9\] {
+  background-color: #1e293b;
+}
+
+html.dark .bg-\[\#0F172A\] {
+  background-color: #e2e8f0;
+}
+
+html.dark .bg-\[\#0F172A\].text-white {
+  color: #0f172a;
+}
+
+html.dark .bg-\[\#334155\] {
+  background-color: #475569;
+}
+
+html.dark .bg-\[\#0F172A\]\/40 {
+  background-color: rgba(2, 6, 23, 0.75);
+}
+
+/* Latar tint status (Sales, Success, Request, Danger) */
+html.dark .bg-\[\#F0FDFA\],
+html.dark .bg-\[\#F0FDFA\]\/80,
+html.dark .bg-\[\#F0FDFA\]\/70,
+html.dark .bg-\[\#F0FDFA\]\/60,
+html.dark .bg-\[\#F0FDFA\]\/40 {
+  background-color: rgba(15, 118, 110, 0.18);
+}
+
+html.dark .bg-\[\#F0FDF4\] {
+  background-color: rgba(21, 128, 61, 0.18);
+}
+
+html.dark .bg-\[\#FFFBEB\],
+html.dark .bg-\[\#FFFBEB\]\/70,
+html.dark .bg-\[\#FFFBEB\]\/60,
+html.dark .bg-\[\#FFFBEB\]\/40 {
+  background-color: rgba(180, 83, 9, 0.2);
+}
+
+html.dark .bg-\[\#FFF1F2\],
+html.dark .bg-\[\#FFF1F2\]\/40 {
+  background-color: rgba(190, 18, 60, 0.2);
+}
+
+/* Hover states */
+html.dark .hover\:bg-\[\#F8FAFC\]:hover {
+  background-color: #1e293b;
+}
+
+html.dark .hover\:bg-\[\#F1F5F9\]:hover {
+  background-color: #273449;
+}
+
+html.dark .hover\:bg-\[\#E2E8F0\]:hover {
+  background-color: #334155;
+}
+
+html.dark .hover\:bg-\[\#F0FDFA\]:hover,
+html.dark .hover\:bg-\[\#CCFBF1\]:hover {
+  background-color: rgba(15, 118, 110, 0.28);
+}
+
+html.dark .hover\:bg-\[\#DCFCE7\]:hover {
+  background-color: rgba(21, 128, 61, 0.28);
+}
+
+html.dark .hover\:bg-\[\#FEF3C7\]:hover {
+  background-color: rgba(180, 83, 9, 0.3);
+}
+
+html.dark .hover\:bg-\[\#FFF1F2\]:hover,
+html.dark .hover\:bg-\[\#FFE4E6\]:hover {
+  background-color: rgba(190, 18, 60, 0.3);
+}
+
+html.dark .hover\:bg-white\/70:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+html.dark .hover\:bg-\[\#1E293B\]:hover {
+  background-color: #cbd5e1;
+}
+
+/* File input buttons */
+html.dark .file\:bg-\[\#F8FAFC\]::file-selector-button,
+html.dark .file\:bg-\[\#F1F5F9\]::file-selector-button {
+  background-color: #1e293b;
+}
+
+html.dark .file\:text-\[\#0F172A\]::file-selector-button {
+  color: #f1f5f9;
+}
+
+/* Border & divide colors */
+html.dark .border-\[\#E2E8F0\],
+html.dark .divide-\[\#E2E8F0\] > :not(:last-child) {
+  border-color: #243044;
+}
+
+html.dark .border-\[\#CBD5E1\] {
+  border-color: #334155;
+}
+
+html.dark .border-\[\#0F172A\] {
+  border-color: #e2e8f0;
+}
+
+html.dark .border-\[\#334155\] {
+  border-color: #64748b;
+}
+
+html.dark .border-\[\#99F6E4\] {
+  border-color: rgba(45, 212, 191, 0.38);
+}
+
+html.dark .border-\[\#BBF7D0\] {
+  border-color: rgba(74, 222, 128, 0.38);
+}
+
+html.dark .border-\[\#FDE68A\] {
+  border-color: rgba(251, 191, 36, 0.42);
+}
+
+html.dark .border-\[\#FECDD3\] {
+  border-color: rgba(251, 113, 133, 0.42);
+}
+
+html.dark .hover\:border-\[\#94A3B8\]:hover {
+  border-color: #64748b;
+}
+
+/* Tipografi: pastikan semua teks terbaca jelas di latar gelap */
+html.dark .text-\[\#0F172A\] {
+  color: #f1f5f9;
+}
+
+html.dark .text-\[\#475569\] {
+  color: #cbd5e1;
+}
+
+html.dark .text-\[\#64748B\] {
+  color: #94a3b8;
+}
+
+html.dark .text-\[\#94A3B8\] {
+  color: #94a3b8;
+}
+
+html.dark .text-\[\#0F766E\] {
+  color: #5eead4;
+}
+
+html.dark .text-\[\#115E59\] {
+  color: #99f6e4;
+}
+
+html.dark .text-\[\#15803D\] {
+  color: #4ade80;
+}
+
+html.dark .text-\[\#166534\],
+html.dark .text-\[\#166534\]\/90 {
+  color: #86efac;
+}
+
+html.dark .text-\[\#B45309\] {
+  color: #fcd34d;
+}
+
+html.dark .text-\[\#92400E\] {
+  color: #fde68a;
+}
+
+html.dark .text-\[\#BE123C\] {
+  color: #fda4af;
+}
+
+html.dark .text-\[\#881337\] {
+  color: #fecdd3;
+}
+
+html.dark .hover\:text-\[\#0F172A\]:hover {
+  color: #ffffff;
+}
+
+html.dark .hover\:text-\[\#0F766E\]:hover {
+  color: #5eead4;
+}
+
+html.dark .hover\:text-\[\#115E59\]:hover {
+  color: #99f6e4;
+}
+
+html.dark .hover\:text-\[\#BE123C\]:hover {
+  color: #fda4af;
+}
+
+/* Form controls (input, select, textarea, placeholder) */
+html.dark input:not([type="checkbox"]):not([type="radio"]),
+html.dark select,
+html.dark textarea {
+  background-color: #0f172a;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #94a3b8;
+}
+
+/* Tombol knob switch agar tetap putih bersih di dark mode */
+html.dark [role="switch"] span > span {
+  background-color: #f8fafc;
+}
+
+/* Backing putih tipis pada logo Mayora Home di dark mode agar kontras tajam */
+html.dark .logo-surface {
+  background-color: #ffffff;
+  border-radius: 0.5rem;
+  padding: 2px;
+}
+
+/* Jaga teks putih pada tombol berwarna solid */
+html.dark .bg-\[\#0F766E\],
+html.dark .bg-\[\#B45309\],
+html.dark .bg-\[\#BE123C\],
+html.dark .bg-\[\#15803D\] {
+  color: #ffffff;
+}
+
+/* Dialog border & ring di dark mode */
+html.dark .dialog-content {
+  background-color: #111827;
+  border-color: #243044;
+  color: #f1f5f9;
+}
+
+/* Bar chart / accent track di Overview Dashboard */
+html.dark .bg-\[\#0F766E\]\/85,
+html.dark .bg-\[\#B45309\]\/85 {
+  opacity: 0.95;
+}

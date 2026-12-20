@@ -14,6 +14,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { SignOutButton } from "@/components/layout/sign-out-button";
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { cn } from "@/lib/utils";
 import type { Profile } from "@/types/database";
 
@@ -157,7 +158,7 @@ export function AdminShell({
             width={36}
             height={36}
             priority
-            className="h-9 w-9 shrink-0 object-contain"
+            className="logo-surface h-9 w-9 shrink-0 object-contain"
           />
           <div className="min-w-0 leading-tight">
             <p className="truncate text-sm font-semibold text-[#0F172A]">
@@ -241,7 +242,7 @@ export function AdminShell({
                 width={32}
                 height={32}
                 priority
-                className="h-8 w-8 shrink-0 object-contain lg:hidden"
+                className="logo-surface h-8 w-8 shrink-0 object-contain lg:hidden"
               />
               <span className="truncate text-sm font-semibold text-[#0F172A] lg:hidden">
                 Admin Panel
@@ -255,6 +256,7 @@ export function AdminShell({
               <span className="hidden text-xs text-[#475569] lg:inline">
                 {profile.full_name}
               </span>
+              <ThemeToggle />
               <NotificationBell
                 userId={profile.id}
                 role={profile.role}

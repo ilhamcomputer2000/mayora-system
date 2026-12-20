@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { ClipboardList, History, LayoutDashboard } from "lucide-react";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { SignOutButton } from "@/components/layout/sign-out-button";
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { cn } from "@/lib/utils";
 import type { Profile } from "@/types/database";
 
@@ -24,7 +25,7 @@ export function SalesHeader({ profile }: { profile: Profile }) {
             width={36}
             height={36}
             priority
-            className="h-9 w-9 shrink-0 object-contain"
+            className="logo-surface h-9 w-9 shrink-0 object-contain"
           />
           <div className="min-w-0 leading-tight">
             <p className="truncate text-sm font-semibold text-[#0F172A]">
@@ -68,6 +69,7 @@ export function SalesHeader({ profile }: { profile: Profile }) {
               <span className="hidden sm:inline">Admin</span>
             </Link>
           )}
+          <ThemeToggle className="mr-0.5" />
           <NotificationBell userId={profile.id} role={profile.role} />
           <SignOutButton />
         </nav>

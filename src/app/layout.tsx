@@ -31,6 +31,8 @@ export const viewport: Viewport = {
   themeColor: "#0F766E",
 };
 
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('mayora_theme');if(t==='dark'){document.documentElement.classList.add('dark');}}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: {
@@ -39,8 +41,12 @@ export default function RootLayout({
   return (
     <html
       lang="id"
+      suppressHydrationWarning
       className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="min-h-screen bg-[#F8FAFC] text-[#0F172A] antialiased">
         <NavProgressBar />
         {children}
