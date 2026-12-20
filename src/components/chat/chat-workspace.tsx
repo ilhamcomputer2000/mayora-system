@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Check,
   CheckCheck,
+  Forward,
   Loader2,
   MessageSquare,
   Phone,
@@ -33,8 +34,15 @@ import { createClient } from "@/lib/supabase/client";
 import { cn, normalizeSearch } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import type { CallMeta, ChatContact, ChatMessage } from "@/types/database";
+import type { CallMeta, ChatContact, ChatMessage, Json } from "@/types/database";
 
 type SelectedRoom =
   | { type: "group" }
@@ -68,6 +76,11 @@ function parseCallMeta(value: unknown): CallMeta | null {
     duration_sec:
       typeof rec.duration_sec === "number" ? rec.duration_sec : undefined,
   };
+}
+
+function isForwardedMessage(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return (value as Record<string, unknown>).forwarded === true;
 }
 
 export function ChatWorkspace() {
@@ -108,6 +121,16 @@ export function ChatWorkspace() {
   const [sending, setSending] = useState(false);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [chatNotice, setChatNotice] = useState<string | null>(null);
+  const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
+  const [forwardSearch, setForwardSearch] = useState("");
+  const [forwardRoleFilter, setForwardRoleFilter] = useState<RoleFilter>("all");
+  const [forwardGroupSelected, setForwardGroupSelected] = useState(false);
+  const [forwardSelectedIds, setForwardSelectedIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [forwarding, setForwarding] = useState(false);
+  const [forwardError, setForwardError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(0);
 
   // Perbarui jam lokal tiap 30 detik agar label "X menit lalu" bergerak otomatis
@@ -169,6 +192,163 @@ export function ChatWorkspace() {
     }
     return count;
   }, [contacts, onlineUserIds]);
+
+  const forwardFilteredContacts = useMemo(() => {
+    const q = normalizeSearch(forwardSearch);
+    return contacts
+      .filter((c) => {
+        if (forwardRoleFilter !== "all" && c.role !== forwardRoleFilter) {
+          return false;
+        }
+        if (!q) return true;
+        return (
+          normalizeSearch(c.full_name).includes(q) ||
+          normalizeSearch(c.role === "admin" ? "admin" : "sales").includes(q)
+        );
+      })
+      .sort((a, b) => a.full_name.localeCompare(b.full_name));
+  }, [contacts, forwardSearch, forwardRoleFilter]);
+
+  const forwardTargetCount =
+    (forwardGroupSelected ? 1 : 0) + forwardSelectedIds.size;
+
+  function openForwardDialog(msg: ChatMessage) {
+    setForwardMsg(msg);
+    setForwardSearch("");
+    setForwardRoleFilter("all");
+    setForwardGroupSelected(false);
+    setForwardSelectedIds(new Set());
+    setForwardError(null);
+  }
+
+  function toggleForwardContact(userId: string) {
+    setForwardSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(userId)) next.delete(userId);
+      else next.add(userId);
+      return next;
+    });
+  }
+
+  async function handleConfirmForward() {
+    if (!forwardMsg || forwarding || schemaMissing) return;
+    if (forwardTargetCount === 0) {
+      setForwardError("Pilih minimal satu tujuan (grup atau kontak).");
+      return;
+    }
+
+    setForwarding(true);
+    setForwardError(null);
+
+    const originalSender =
+      contactMap.get(forwardMsg.sender_id)?.full_name ?? null;
+    const forwardMeta: Json = {
+      forwarded: true,
+      ...(originalSender ? { original_sender_name: originalSender } : {}),
+    };
+
+    const rowsToInsert: Array<{
+      room_type: "group" | "direct";
+      sender_id: string;
+      recipient_id: string | null;
+      message_type: "text";
+      body: string;
+      reply_to_id: null;
+      call_meta: Json;
+    }> = [];
+
+    if (forwardGroupSelected) {
+      rowsToInsert.push({
+        room_type: "group",
+        sender_id: currentUser.id,
+        recipient_id: null,
+        message_type: "text",
+        body: forwardMsg.body,
+        reply_to_id: null,
+        call_meta: forwardMeta,
+      });
+    }
+
+    for (const recipientId of forwardSelectedIds) {
+      if (recipientId === currentUser.id) continue;
+      rowsToInsert.push({
+        room_type: "direct",
+        sender_id: currentUser.id,
+        recipient_id: recipientId,
+        message_type: "text",
+        body: forwardMsg.body,
+        reply_to_id: null,
+        call_meta: forwardMeta,
+      });
+    }
+
+    try {
+      const { data, error } = await supabaseRef.current
+        .from("chat_messages")
+        .insert(rowsToInsert)
+        .select("*");
+
+      if (isMissingChatTableError(error)) {
+        setSchemaMissing(true);
+        setForwardError("Tabel chat belum tersedia di database.");
+        return;
+      }
+      if (error) {
+        setForwardError(error.message);
+        return;
+      }
+
+      const insertedRows = (data ?? []) as ChatMessage[];
+      if (insertedRows.length > 0) {
+        setLastPreviewByRoom((prev) => {
+          const next = { ...prev };
+          for (const row of insertedRows) {
+            const key =
+              row.room_type === "group" ? "group" : (row.recipient_id ?? "");
+            if (key) {
+              next[key] = { text: row.body, created_at: row.created_at };
+            }
+          }
+          return next;
+        });
+
+        const matchingCurrent = insertedRows.filter((row) =>
+          selectedRoom.type === "group"
+            ? row.room_type === "group"
+            : row.room_type === "direct" &&
+              row.recipient_id === selectedRoom.peer.id
+        );
+        if (matchingCurrent.length > 0) {
+          setMessages((prev) => {
+            const merged = [...prev];
+            for (const row of matchingCurrent) {
+              if (!merged.some((m) => m.id === row.id)) merged.push(row);
+            }
+            return merged;
+          });
+        }
+      }
+
+      const targetSummary =
+        rowsToInsert.length === 1
+          ? forwardGroupSelected
+            ? "Grup Semua Tim"
+            : (contactMap.get([...forwardSelectedIds][0] ?? "")?.full_name ??
+              "1 kontak")
+          : `${rowsToInsert.length} tujuan`;
+
+      setForwardMsg(null);
+      setForwardGroupSelected(false);
+      setForwardSelectedIds(new Set());
+      const noticeText = `Pesan diteruskan ke ${targetSummary}.`;
+      setChatNotice(noticeText);
+      window.setTimeout(() => {
+        setChatNotice((cur) => (cur === noticeText ? null : cur));
+      }, 4000);
+    } finally {
+      setForwarding(false);
+    }
+  }
 
   const loadLastPreviews = useCallback(async () => {
     const { data, error } = await supabaseRef.current
@@ -895,6 +1075,18 @@ export function ChatWorkspace() {
                           </p>
                         )}
 
+                        {!msg.is_deleted && isForwardedMessage(msg.call_meta) && (
+                          <p
+                            className={cn(
+                              "mb-1 flex items-center gap-1 text-[10px] italic",
+                              isOwn ? "text-white/80" : "text-[#64748B]"
+                            )}
+                          >
+                            <Forward className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                            <span>Diteruskan</span>
+                          </p>
+                        )}
+
                         {replyTarget && !msg.is_deleted && (
                           <div
                             className={cn(
@@ -966,6 +1158,16 @@ export function ChatWorkspace() {
                           >
                             <Reply className="h-3 w-3" strokeWidth={1.75} />
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => openForwardDialog(msg)}
+                            disabled={schemaMissing}
+                            title="Teruskan pesan"
+                            aria-label="Teruskan pesan"
+                            className="flex h-7 w-7 items-center justify-center rounded border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F766E] disabled:opacity-40 cursor-pointer"
+                          >
+                            <Forward className="h-3 w-3" strokeWidth={1.75} />
+                          </button>
                           {(isOwn || isAdmin) && (
                             <button
                               type="button"
@@ -989,6 +1191,23 @@ export function ChatWorkspace() {
 
           {/* Composer */}
           <footer className="shrink-0 border-t border-[#E2E8F0] bg-white p-3">
+            {chatNotice && (
+              <div
+                role="status"
+                className="mb-2 flex items-center justify-between gap-2 rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-2.5 py-1.5 text-xs text-[#15803D]"
+              >
+                <span>{chatNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setChatNotice(null)}
+                  className="cursor-pointer"
+                  aria-label="Tutup notifikasi"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+              </div>
+            )}
+
             {chatError && (
               <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-[#FECDD3] bg-[#FFF1F2] px-2.5 py-1.5 text-xs text-[#BE123C]">
                 <span>{chatError}</span>
@@ -1063,6 +1282,213 @@ export function ChatWorkspace() {
           </footer>
         </section>
       </div>
+
+      {/* Modal Teruskan Pesan */}
+      <Dialog
+        open={forwardMsg !== null}
+        onOpenChange={(open) => {
+          if (!open && !forwarding) {
+            setForwardMsg(null);
+            setForwardError(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Forward className="h-4 w-4 text-[#0F766E]" strokeWidth={1.75} />
+              Teruskan Pesan
+            </DialogTitle>
+            <DialogDescription>
+              Pilih satu atau lebih tujuan chat pribadi (Admin/Sales) maupun grup.
+            </DialogDescription>
+          </DialogHeader>
+
+          {forwardMsg && (
+            <div className="space-y-3">
+              {/* Preview pesan yang akan diteruskan */}
+              <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs">
+                <p className="text-[10px] font-medium text-[#64748B]">
+                  Isi pesan ({contactMap.get(forwardMsg.sender_id)?.full_name ?? "Pengguna"})
+                </p>
+                <p className="mt-0.5 line-clamp-3 whitespace-pre-wrap break-words text-[#0F172A]">
+                  {forwardMsg.body}
+                </p>
+              </div>
+
+              {/* Pencarian & filter role */}
+              <div className="space-y-2">
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+                    strokeWidth={1.75}
+                  />
+                  <Input
+                    value={forwardSearch}
+                    onChange={(e) => setForwardSearch(e.target.value)}
+                    placeholder="Cari nama akun tujuan..."
+                    className="h-9 pl-9 pr-8 text-xs"
+                  />
+                  {forwardSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setForwardSearch("")}
+                      aria-label="Hapus pencarian tujuan"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {(
+                    [
+                      { key: "all", label: "Semua" },
+                      { key: "admin", label: "Admin" },
+                      { key: "user", label: "Sales" },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setForwardRoleFilter(tab.key)}
+                      className={cn(
+                        "h-7 flex-1 rounded border text-[11px] font-medium transition-colors cursor-pointer",
+                        forwardRoleFilter === tab.key
+                          ? "border-[#0F172A] bg-[#0F172A] text-white"
+                          : "border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:bg-[#F1F5F9]"
+                      )}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Daftar pilihan tujuan */}
+              <div className="max-h-64 overflow-y-auto rounded-md border border-[#E2E8F0] divide-y divide-[#E2E8F0]">
+                {/* Opsi Grup Semua Tim */}
+                <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-[#F8FAFC]">
+                  <input
+                    type="checkbox"
+                    checked={forwardGroupSelected}
+                    onChange={(e) => setForwardGroupSelected(e.target.checked)}
+                    className="h-4 w-4 rounded border-[#CBD5E1] accent-[#0F766E] cursor-pointer"
+                  />
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]">
+                    <Users className="h-4 w-4" strokeWidth={1.75} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold text-[#0F172A]">
+                      Grup Semua Tim
+                    </p>
+                    <p className="truncate text-[11px] text-[#64748B]">
+                      Admin &amp; Sales ({contacts.length + 1} akun)
+                    </p>
+                  </div>
+                </label>
+
+                {forwardFilteredContacts.length === 0 ? (
+                  <p className="px-3 py-6 text-center text-xs text-[#64748B]">
+                    Tidak ada kontak yang sesuai.
+                  </p>
+                ) : (
+                  forwardFilteredContacts.map((peer) => {
+                    const checked = forwardSelectedIds.has(peer.id);
+                    const isOnline = onlineUserIds.has(peer.id);
+                    return (
+                      <label
+                        key={peer.id}
+                        className={cn(
+                          "flex cursor-pointer items-center gap-3 px-3 py-2 transition-colors",
+                          checked ? "bg-[#F0FDFA]" : "hover:bg-[#F8FAFC]"
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleForwardContact(peer.id)}
+                          className="h-4 w-4 rounded border-[#CBD5E1] accent-[#0F766E] cursor-pointer"
+                        />
+                        <div className="relative shrink-0">
+                          <div className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] text-[10px] font-semibold text-[#0F172A]">
+                            {getInitials(peer.full_name)}
+                          </div>
+                          <span
+                            className={cn(
+                              "absolute bottom-0 right-0 h-2 w-2 rounded-full border border-white",
+                              isOnline ? "bg-[#15803D]" : "bg-[#CBD5E1]"
+                            )}
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-medium text-[#0F172A]">
+                            {peer.full_name}
+                          </p>
+                        </div>
+                        <Badge
+                          variant={peer.role === "admin" ? "sales" : "neutral"}
+                          className="shrink-0 px-1.5 py-0 text-[10px]"
+                        >
+                          {peer.role === "admin" ? "Admin" : "Sales"}
+                        </Badge>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+
+              {forwardError && (
+                <p className="rounded-md border border-[#FECDD3] bg-[#FFF1F2] px-2.5 py-1.5 text-xs text-[#BE123C]">
+                  {forwardError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] text-[#64748B] tabular-nums">
+                  {forwardTargetCount > 0
+                    ? `${forwardTargetCount} tujuan dipilih`
+                    : "Belum ada tujuan dipilih"}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setForwardMsg(null)}
+                    disabled={forwarding}
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="sales"
+                    size="sm"
+                    onClick={() => void handleConfirmForward()}
+                    disabled={forwarding || forwardTargetCount === 0}
+                  >
+                    {forwarding ? (
+                      <>
+                        <Loader2
+                          className="h-3.5 w-3.5 animate-spin"
+                          strokeWidth={1.75}
+                        />
+                        Meneruskan...
+                      </>
+                    ) : (
+                      <>
+                        <Forward className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        Teruskan{forwardTargetCount > 0 ? ` (${forwardTargetCount})` : ""}
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
