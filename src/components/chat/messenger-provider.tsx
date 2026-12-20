@@ -20,6 +20,14 @@ import {
   Wifi,
 } from "lucide-react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
+import {
+  closeBrowserNotificationByTag,
+  getBrowserNotificationPermission,
+  registerNotificationSW,
+  requestBrowserNotificationPermission,
+  showBrowserNotification,
+  type BrowserNotifPermission,
+} from "@/lib/browser-notifications";
 import { callSounds } from "@/lib/call-sounds";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
@@ -72,6 +80,8 @@ interface MessengerContextValue {
   setActiveRoomKey: (roomKey: string | null) => void;
   soundEnabled: boolean;
   toggleSound: () => void;
+  notifPermission: BrowserNotifPermission;
+  requestNotifPermission: () => Promise<BrowserNotifPermission>;
   schemaMissing: boolean;
   setSchemaMissing: (missing: boolean) => void;
   registerMessageListener: (
@@ -170,6 +180,8 @@ export function MessengerProvider({
   const [groupUnread, setGroupUnread] = useState(0);
   const [schemaMissing, setSchemaMissing] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [notifPermission, setNotifPermission] =
+    useState<BrowserNotifPermission>("default");
 
   // Call state
   const [callState, setCallState] = useState<CallState>("idle");
@@ -199,9 +211,14 @@ export function MessengerProvider({
   const connectedAtRef = useRef<number | null>(null);
   const activePeerSeenRef = useRef<string | null>(null);
   const activeRoomKeyRef = useRef<string | null>(null);
+  const contactsRef = useRef<ChatContact[]>([]);
   const messageListenersRef = useRef<
     Set<(event: "INSERT" | "UPDATE" | "DELETE", msg: ChatMessage) => void>
   >(new Set());
+
+  useEffect(() => {
+    contactsRef.current = contacts;
+  }, [contacts]);
 
   const setActiveRoomKey = useCallback((roomKey: string | null) => {
     activeRoomKeyRef.current = roomKey;
@@ -219,6 +236,21 @@ export function MessengerProvider({
       return next;
     });
   }, []);
+
+  const requestNotifPermission = useCallback(async () => {
+    const result = await requestBrowserNotificationPermission();
+    setNotifPermission(result);
+    if (result === "granted") {
+      const chatUrl = profile.role === "admin" ? "/admin/chat" : "/chat";
+      void showBrowserNotification({
+        title: "Notifikasi Chat & Telepon Aktif",
+        body: "Pesan dan panggilan masuk akan muncul di notifikasi perangkat Anda.",
+        tag: "notif-enabled-preview",
+        url: chatUrl,
+      });
+    }
+    return result;
+  }, [profile.role]);
 
   const syncCallState = useCallback((next: CallState) => {
     callStateRef.current = next;
@@ -425,6 +457,10 @@ export function MessengerProvider({
   const cleanupCallResources = useCallback(() => {
     callSounds.stop();
     clearCallTimers();
+
+    if (activeCallRef.current?.callId) {
+      void closeBrowserNotificationByTag(`call-${activeCallRef.current.callId}`);
+    }
 
     if (pcRef.current) {
       try {
@@ -1036,11 +1072,13 @@ export function MessengerProvider({
       .catch(() => {});
   }, []);
 
-  // Init contacts + unread counts + audio auto-unlock
+  // Init contacts + unread counts + audio auto-unlock + service worker
   useEffect(() => {
     callSounds.bindAutoUnlock();
+    void registerNotificationSW();
     const prefTimer = window.setTimeout(() => {
       setSoundEnabled(callSounds.isEnabled());
+      setNotifPermission(getBrowserNotificationPermission());
     }, 0);
     const t = window.setTimeout(() => {
       void refreshContacts();
@@ -1155,6 +1193,14 @@ export function MessengerProvider({
         syncActiveCall(incoming);
         syncCallState("incoming");
         callSounds.start("ringtone");
+        void showBrowserNotification({
+          title: `Panggilan Masuk · ${incoming.peerName}`,
+          body: `${incoming.peerRole === "admin" ? "Admin" : "Sales"} sedang menelepon Anda. Klik untuk menjawab.`,
+          tag: `call-${incoming.callId}`,
+          url: profile.role === "admin" ? "/admin/chat" : "/chat",
+          requireInteraction: true,
+          vibrate: [380, 140, 380],
+        });
       })
       .on("broadcast", { event: "call-cancel" }, ({ payload }) => {
         if (
@@ -1197,6 +1243,13 @@ export function MessengerProvider({
               typeof document !== "undefined" &&
               document.visibilityState === "visible";
 
+            const chatUrl = profile.role === "admin" ? "/admin/chat" : "/chat";
+            const senderName =
+              contactsRef.current.find((c) => c.id === row.sender_id)
+                ?.full_name ?? "Pengguna";
+            const previewText =
+              row.body.length > 120 ? `${row.body.slice(0, 117)}...` : row.body;
+
             if (row.room_type === "group") {
               const viewingGroup =
                 onChatPage &&
@@ -1207,6 +1260,13 @@ export function MessengerProvider({
               }
               if (!viewingGroup && row.message_type === "text") {
                 callSounds.playMessageChime();
+                void showBrowserNotification({
+                  title: `Grup Semua Tim · ${senderName}`,
+                  body: previewText,
+                  tag: `chat-group-${row.id}`,
+                  url: chatUrl,
+                  vibrate: [80],
+                });
               }
             } else if (row.recipient_id === profile.id) {
               const viewingPeer =
@@ -1221,6 +1281,13 @@ export function MessengerProvider({
               }
               if (!viewingPeer && row.message_type === "text") {
                 callSounds.playMessageChime();
+                void showBrowserNotification({
+                  title: `Pesan Baru · ${senderName}`,
+                  body: previewText,
+                  tag: `chat-dm-${row.sender_id}`,
+                  url: chatUrl,
+                  vibrate: [80],
+                });
               }
             }
           } else if (evt === "UPDATE" || evt === "DELETE") {
@@ -1271,6 +1338,8 @@ export function MessengerProvider({
       setActiveRoomKey,
       soundEnabled,
       toggleSound,
+      notifPermission,
+      requestNotifPermission,
       schemaMissing,
       setSchemaMissing,
       registerMessageListener,
@@ -1305,6 +1374,8 @@ export function MessengerProvider({
       setActiveRoomKey,
       soundEnabled,
       toggleSound,
+      notifPermission,
+      requestNotifPermission,
       schemaMissing,
       registerMessageListener,
       callState,

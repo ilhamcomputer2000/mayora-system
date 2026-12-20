@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  Bell,
+  BellOff,
   BellRing,
   Check,
   CheckCheck,
@@ -26,6 +28,7 @@ import {
   isMissingChatTableError,
   useMessenger,
 } from "@/components/chat/messenger-provider";
+import { showBrowserNotification } from "@/lib/browser-notifications";
 import { callSounds } from "@/lib/call-sounds";
 import {
   formatDateID,
@@ -101,6 +104,8 @@ export function ChatWorkspace() {
     setActiveRoomKey,
     soundEnabled,
     toggleSound,
+    notifPermission,
+    requestNotifPermission,
     schemaMissing,
     setSchemaMissing,
     registerMessageListener,
@@ -641,6 +646,43 @@ export function ChatWorkspace() {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {notifPermission !== "unsupported" && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className={cn(
+                "h-9 px-2.5 text-xs",
+                notifPermission === "granted" &&
+                  "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+              )}
+              onClick={() => void requestNotifPermission()}
+              title={
+                notifPermission === "granted"
+                  ? "Notifikasi perangkat aktif (klik untuk kirim tes banner)"
+                  : notifPermission === "denied"
+                    ? "Izin notifikasi diblokir di pengaturan browser"
+                    : "Aktifkan notifikasi di Windows / Android / iPhone (Home Screen)"
+              }
+            >
+              {notifPermission === "granted" ? (
+                <>
+                  <Bell className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Notif OS Aktif
+                </>
+              ) : notifPermission === "denied" ? (
+                <>
+                  <BellOff className="h-3.5 w-3.5 text-[#BE123C]" strokeWidth={1.75} />
+                  Notif Diblokir
+                </>
+              ) : (
+                <>
+                  <Bell className="h-3.5 w-3.5 text-[#0F766E]" strokeWidth={1.75} />
+                  Aktifkan Notif
+                </>
+              )}
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -672,8 +714,18 @@ export function ChatWorkspace() {
                 variant="outline"
                 size="sm"
                 className="h-9 px-2.5 text-xs"
-                onClick={() => callSounds.playMessageChime()}
-                title="Tes suara notifikasi pesan baru"
+                onClick={() => {
+                  callSounds.playMessageChime();
+                  if (notifPermission === "granted") {
+                    void showBrowserNotification({
+                      title: "Tes Pesan Baru",
+                      body: "Notifikasi pesan masuk muncul seperti ini di perangkat Anda.",
+                      tag: "test-message-notif",
+                      url: isAdmin ? "/admin/chat" : "/chat",
+                    });
+                  }
+                }}
+                title="Tes suara & notifikasi pesan baru"
               >
                 <BellRing className="h-3.5 w-3.5" strokeWidth={1.75} />
                 Tes Pesan
@@ -683,8 +735,19 @@ export function ChatWorkspace() {
                 variant="outline"
                 size="sm"
                 className="h-9 px-2.5 text-xs"
-                onClick={() => callSounds.playRingtonePreview()}
-                title="Tes suara bell telepon masuk"
+                onClick={() => {
+                  callSounds.playRingtonePreview();
+                  if (notifPermission === "granted") {
+                    void showBrowserNotification({
+                      title: "Tes Panggilan Masuk",
+                      body: "Notifikasi telepon masuk muncul seperti ini di perangkat Anda.",
+                      tag: "test-call-notif",
+                      url: isAdmin ? "/admin/chat" : "/chat",
+                      requireInteraction: true,
+                    });
+                  }
+                }}
+                title="Tes suara bell & notifikasi telepon masuk"
               >
                 <Phone className="h-3.5 w-3.5" strokeWidth={1.75} />
                 Tes Bell
