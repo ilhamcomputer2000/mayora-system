@@ -4,12 +4,21 @@ export const APP_TIMEZONE = process.env.NEXT_PUBLIC_APP_TIMEZONE || "Asia/Jakart
  * Mengembalikan tanggal hari ini dalam format YYYY-MM-DD sesuai timezone WIB (Asia/Jakarta).
  */
 export function getTodayWIB(): string {
+  return toDateWIB(new Date().toISOString());
+}
+
+/**
+ * Mengonversi ISO timestamp menjadi tanggal YYYY-MM-DD sesuai timezone WIB (Asia/Jakarta).
+ */
+export function toDateWIB(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso.slice(0, 10);
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: APP_TIMEZONE,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).formatToParts(new Date());
+  }).formatToParts(dt);
 
   const year = parts.find((p) => p.type === "year")?.value ?? "1970";
   const month = parts.find((p) => p.type === "month")?.value ?? "01";

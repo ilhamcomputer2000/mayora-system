@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
+import { recordActivityEvent } from "@/lib/activity-logger";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 
@@ -23,6 +24,7 @@ export function SignOutButton({ className }: { className?: string }) {
       } catch {
         // Abaikan error localStorage
       }
+      await recordActivityEvent("USER_LOGOUT", { reason: "manual" }, { keepalive: true });
       const supabase = createClient();
       await supabase.auth.signOut();
       router.push("/login");

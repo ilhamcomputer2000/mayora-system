@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Clock, LogOut } from "lucide-react";
+import { recordActivityEvent } from "@/lib/activity-logger";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import {
@@ -54,6 +55,12 @@ export function IdleLogoutGuard({
       // Abaikan error localStorage
     }
 
+    await recordActivityEvent(
+      "USER_LOGOUT_TIMEOUT",
+      { reason: "idle_timeout", idle_limit: idleLabel },
+      { keepalive: true }
+    );
+
     try {
       const supabase = createClient();
       await supabase.auth.signOut();
@@ -63,7 +70,7 @@ export function IdleLogoutGuard({
 
     router.push("/login?error=timeout");
     router.refresh();
-  }, [router, userId]);
+  }, [router, userId, idleLabel]);
 
   const recordActivity = useCallback(
     (forceWrite = false) => {

@@ -6,6 +6,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, Loader2, Lock } from "lucide-react";
 import { createClient, isSupabasePublicConfigured } from "@/lib/supabase/client";
+import { recordActivityEvent } from "@/lib/activity-logger";
 import { getIdleActivityKey } from "@/components/layout/idle-logout-guard";
 import { loginSchema } from "@/lib/validators";
 import { Button } from "@/components/ui/button";
@@ -86,6 +87,12 @@ export function LoginForm({
     } catch {
       // Abaikan error localStorage
     }
+
+    await recordActivityEvent(
+      "USER_LOGIN",
+      { role: profile.role },
+      { keepalive: true }
+    );
 
     const safeNext =
       nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")

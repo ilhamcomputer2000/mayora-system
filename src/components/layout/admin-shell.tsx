@@ -9,6 +9,7 @@ import {
   ClipboardList,
   LayoutDashboard,
   Package,
+  ScrollText,
   Users,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -25,6 +26,7 @@ const NAV_ITEMS = [
   { href: "/admin", label: "Transaksi Live", icon: Activity, exact: true },
   { href: "/admin/produk", label: "Master Produk", icon: Package, exact: false },
   { href: "/admin/users", label: "Akun Sales", icon: Users, exact: false },
+  { href: "/admin/logs", label: "Logs", icon: ScrollText, exact: false },
 ];
 
 function getTrxSeenKey(userId: string) {

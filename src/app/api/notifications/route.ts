@@ -257,6 +257,11 @@ export async function GET() {
         .select(
           "id, actor_id, action, entity_type, before_data, after_data, created_at"
         )
+        .not(
+          "action",
+          "in",
+          "(USER_LOGIN,USER_LOGOUT,USER_LOGOUT_TIMEOUT,SUBMIT_TRX)"
+        )
         .order("created_at", { ascending: false })
         .limit(25),
       supabase
