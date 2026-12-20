@@ -3,7 +3,12 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import JSZip from "jszip";
-import { formatDateID, formatDateTimeWIB, getTodayWIB } from "@/lib/date";
+import {
+  APP_TIMEZONE,
+  formatDateID,
+  formatDateTimeWIB,
+  getTodayWIB,
+} from "@/lib/date";
 import { formatNumber, formatRupiah } from "@/lib/utils";
 import type { RequestFulfillmentInfo } from "@/lib/request-status";
 import type { TransactionWithItems } from "@/types/database";
@@ -289,13 +294,41 @@ export function buildTransactionPdfDoc(
   return doc;
 }
 
+export function formatDateWithDayID(dateStr: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: APP_TIMEZONE,
+    weekday: "long",
+    day: "2-digit",
+    month: "long",
+    year: "numeric",
+  }).format(dt);
+}
+
+export function buildTransactionPdfBaseName(
+  trx: Pick<TransactionWithItems, "sales_name_snapshot" | "type" | "trx_date">
+): string {
+  const namePart = sanitizePdfBaseName(trx.sales_name_snapshot);
+  const typePart = trx.type === "penjualan" ? "Penjualan" : "Permintaan";
+  const datePart = sanitizePdfBaseName(formatDateWithDayID(trx.trx_date));
+  return `${namePart} - ${typePart} - ${datePart}`;
+}
+
+export function buildTransactionPdfFileName(
+  trx: Pick<TransactionWithItems, "sales_name_snapshot" | "type" | "trx_date">
+): string {
+  return `${buildTransactionPdfBaseName(trx)}.pdf`;
+}
+
 export function downloadSingleTransactionPdf(
   trx: TransactionWithItems,
   priceMap: Map<string, number>,
   fulfillment?: RequestFulfillmentInfo
 ): void {
   const doc = buildTransactionPdfDoc(trx, priceMap, fulfillment);
-  const filename = `${sanitizePdfBaseName(trx.sales_name_snapshot)}.pdf`;
+  const filename = buildTransactionPdfFileName(trx);
   doc.save(filename);
 }
 
@@ -310,7 +343,7 @@ export async function downloadTransactionsPdfZip(
   const nameCounts = new Map<string, number>();
 
   for (const trx of transactions) {
-    const baseName = sanitizePdfBaseName(trx.sales_name_snapshot);
+    const baseName = buildTransactionPdfBaseName(trx);
     const key = baseName.toLowerCase();
     const nextCount = (nameCounts.get(key) ?? 0) + 1;
     nameCounts.set(key, nextCount);

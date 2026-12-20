@@ -22,6 +22,7 @@ import { createClient } from "@/lib/supabase/client";
 import { formatDateID, formatDateTimeWIB, getTodayWIB } from "@/lib/date";
 import { cn, formatNumber, formatRupiah, normalizeSearch } from "@/lib/utils";
 import {
+  buildTransactionPdfFileName,
   downloadSingleTransactionPdf,
   downloadTransactionsPdfZip,
 } from "@/lib/transaction-pdf";
@@ -1141,7 +1142,7 @@ export function AdminDashboard({
                               className="h-8 w-8 px-0 text-[#0F766E] hover:bg-[#F0FDFA] hover:text-[#0F766E]"
                               onClick={() => handleDownloadSinglePdf(trx)}
                               aria-label={`Download PDF ${trx.sales_name_snapshot}`}
-                              title={`Download PDF (${trx.sales_name_snapshot}.pdf)`}
+                              title={`Download PDF (${buildTransactionPdfFileName(trx)})`}
                             >
                               <FileDown className="h-4 w-4" strokeWidth={1.75} />
                             </Button>
@@ -1497,7 +1498,7 @@ export function AdminDashboard({
                     onClick={() => handleDownloadSinglePdf(detailTrx)}
                   >
                     <FileDown className="h-4 w-4 text-[#0F766E]" strokeWidth={1.75} />
-                    Download PDF ({detailTrx.sales_name_snapshot}.pdf)
+                    Download PDF ({detailTrx.type === "penjualan" ? "Penjualan" : "Permintaan"})
                   </Button>
                   {detailTrx.type === "permintaan_barang" &&
                     fulfillmentMap[detailTrx.id]?.status !== "selesai" && (
