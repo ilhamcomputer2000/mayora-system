@@ -78,17 +78,88 @@ export async function collectClientDeviceHints(): Promise<ClientDeviceHints> {
   return hints;
 }
 
+export interface ClientGpsLocation {
+  lat: number;
+  lng: number;
+  accuracy: number | null;
+}
+
+export async function collectClientGpsLocation(
+  timeoutMs = 5000
+): Promise<ClientGpsLocation | null> {
+  if (
+    typeof window === "undefined" ||
+    typeof navigator === "undefined" ||
+    !("geolocation" in navigator)
+  ) {
+    return null;
+  }
+
+  return new Promise<ClientGpsLocation | null>((resolve) => {
+    let settled = false;
+    const finish = (value: ClientGpsLocation | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(value);
+    };
+
+    // Guard tambahan karena sebagian browser tidak memicu error callback
+    // selama popup izin lokasi masih menggantung
+    const timer = window.setTimeout(() => finish(null), timeoutMs + 500);
+
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+            finish(null);
+            return;
+          }
+          finish({
+            lat: Number(lat.toFixed(6)),
+            lng: Number(lng.toFixed(6)),
+            accuracy: Number.isFinite(pos.coords.accuracy)
+              ? Math.round(pos.coords.accuracy)
+              : null,
+          });
+        },
+        () => finish(null),
+        {
+          enableHighAccuracy: true,
+          timeout: timeoutMs,
+          maximumAge: 60_000,
+        }
+      );
+    } catch {
+      finish(null);
+    }
+  });
+}
+
 export async function recordActivityEvent(
   event: ActivityEventType,
   meta?: Record<string, string | number | boolean | null>,
-  { keepalive = false }: { keepalive?: boolean } = {}
+  {
+    keepalive = false,
+    captureGps = false,
+  }: { keepalive?: boolean; captureGps?: boolean } = {}
 ): Promise<void> {
   try {
-    const deviceHints = await collectClientDeviceHints();
+    const [deviceHints, gps] = await Promise.all([
+      collectClientDeviceHints(),
+      captureGps ? collectClientGpsLocation(5000) : Promise.resolve(null),
+    ]);
     await fetch("/api/logs/event", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event, meta: meta ?? null, deviceHints }),
+      body: JSON.stringify({
+        event,
+        meta: meta ?? null,
+        deviceHints,
+        gps,
+      }),
       keepalive,
     });
   } catch {

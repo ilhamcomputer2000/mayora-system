@@ -5,6 +5,7 @@ import {
   extractApproxLocation,
   extractIpAddress,
   resolveDeviceInfo,
+  reverseGeocodeCoords,
 } from "@/lib/device-info";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Json } from "@/types/database";
@@ -37,6 +38,14 @@ const eventSchema = z.object({
     })
     .nullable()
     .optional(),
+  gps: z
+    .object({
+      lat: z.number().min(-90).max(90),
+      lng: z.number().min(-180).max(180),
+      accuracy: z.number().min(0).max(100000).nullable().optional(),
+    })
+    .nullable()
+    .optional(),
 });
 
 export async function POST(request: Request) {
@@ -64,18 +73,37 @@ export async function POST(request: Request) {
   }
 
   const ip = extractIpAddress(request.headers);
-  const location = extractApproxLocation(request.headers);
+  const ipLocation = extractApproxLocation(request.headers);
   const device = resolveDeviceInfo(request.headers, parsed.data.deviceHints);
+
+  const gpsInput = parsed.data.gps;
+  const gpsGeo = gpsInput
+    ? await reverseGeocodeCoords(gpsInput.lat, gpsInput.lng)
+    : null;
+
+  const locationSource = gpsInput ? "gps" : ipLocation.label ? "ip" : null;
+  const finalLocationLabel = gpsGeo?.label ?? ipLocation.label;
+  const finalCity = gpsGeo?.city ?? ipLocation.city;
+  const finalRegion = gpsGeo?.region ?? ipLocation.region;
+  const finalCountry = gpsGeo?.country ?? ipLocation.country;
 
   const afterData: Record<string, Json> = {
     full_name: auth.ctx.profile.full_name,
     email: auth.ctx.email,
     role: auth.ctx.profile.role,
     ip,
-    location: location.label,
-    location_city: location.city,
-    location_region: location.region,
-    location_country: location.country,
+    location: finalLocationLabel,
+    location_source: locationSource,
+    location_address: gpsGeo?.fullAddress ?? null,
+    location_lat: gpsInput ? Number(gpsInput.lat.toFixed(6)) : null,
+    location_lng: gpsInput ? Number(gpsInput.lng.toFixed(6)) : null,
+    location_accuracy_m:
+      gpsInput && typeof gpsInput.accuracy === "number"
+        ? Math.round(gpsInput.accuracy)
+        : null,
+    location_city: finalCity,
+    location_region: finalRegion,
+    location_country: finalCountry,
     device_type: device.device_type,
     device_brand: device.device_brand,
     device_model: device.device_model,

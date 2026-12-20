@@ -509,14 +509,18 @@ export function OrderForm({
       setShareDialogOpen(true);
 
       const modeLabel = mode === "penjualan" ? "Penjualan" : "Permintaan Barang";
-      void recordActivityEvent("SUBMIT_TRX", {
-        type: mode,
-        trx_date: trxDate,
-        sales_name: submittedSalesName,
-        total_sku: selectedSkuCount,
-        total_qty: totalQty,
-        total_harga: totalHarga,
-      });
+      void recordActivityEvent(
+        "SUBMIT_TRX",
+        {
+          type: mode,
+          trx_date: trxDate,
+          sales_name: submittedSalesName,
+          total_sku: selectedSkuCount,
+          total_qty: totalQty,
+          total_harga: totalHarga,
+        },
+        { captureGps: true }
+      );
       setSuccessMsg(
         `Laporan ${modeLabel} terkirim (${formatNumber(selectedSkuCount)} SKU, total ${formatNumber(totalQty)} QTY${
           totalHarga > 0 ? `, total harga ${formatRupiah(totalHarga)}` : ""

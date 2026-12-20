@@ -201,6 +201,100 @@ export function extractApproxLocation(headers: Headers): {
   };
 }
 
+export interface ReverseGeocodedLocation {
+  label: string | null;
+  fullAddress: string | null;
+  city: string | null;
+  region: string | null;
+  country: string | null;
+}
+
+interface NominatimReverseResponse {
+  display_name?: string;
+  address?: {
+    road?: string;
+    neighbourhood?: string;
+    suburb?: string;
+    village?: string;
+    city_district?: string;
+    municipality?: string;
+    city?: string;
+    town?: string;
+    county?: string;
+    state?: string;
+    country_code?: string;
+    country?: string;
+  };
+}
+
+export async function reverseGeocodeCoords(
+  lat: number,
+  lng: number
+): Promise<ReverseGeocodedLocation> {
+  const safeLat = Number(lat.toFixed(6));
+  const safeLng = Number(lng.toFixed(6));
+  const coordLabel = `GPS (${safeLat}, ${safeLng})`;
+
+  try {
+    const url = new URL("https://nominatim.openstreetmap.org/reverse");
+    url.searchParams.set("format", "jsonv2");
+    url.searchParams.set("lat", String(safeLat));
+    url.searchParams.set("lon", String(safeLng));
+    url.searchParams.set("zoom", "18");
+    url.searchParams.set("addressdetails", "1");
+    url.searchParams.set("accept-language", "id");
+
+    const res = await fetch(url.toString(), {
+      headers: {
+        "User-Agent": "MayoraFieldOps/1.0 (+https://mayora-system.vercel.app)",
+      },
+      signal: AbortSignal.timeout(3500),
+      cache: "no-store",
+    });
+
+    if (!res.ok) {
+      return {
+        label: coordLabel,
+        fullAddress: null,
+        city: null,
+        region: null,
+        country: null,
+      };
+    }
+
+    const data = (await res.json()) as NominatimReverseResponse;
+    const addr = data.address;
+    const district =
+      addr?.city_district ?? addr?.suburb ?? addr?.village ?? addr?.municipality ?? null;
+    const city = addr?.city ?? addr?.town ?? addr?.county ?? null;
+    const region = addr?.state ?? null;
+    const country = addr?.country_code
+      ? addr.country_code.toUpperCase()
+      : (addr?.country ?? null);
+
+    const shortParts = [district, city, region].filter(
+      (part, idx, arr): part is string =>
+        Boolean(part) && arr.indexOf(part) === idx
+    );
+
+    return {
+      label: shortParts.length > 0 ? shortParts.join(", ") : coordLabel,
+      fullAddress: data.display_name?.trim() || null,
+      city,
+      region,
+      country,
+    };
+  } catch {
+    return {
+      label: coordLabel,
+      fullAddress: null,
+      city: null,
+      region: null,
+      country: null,
+    };
+  }
+}
+
 function inferBrandFromModel(model: string | null): string | null {
   if (!model) return null;
   const m = model.toUpperCase();

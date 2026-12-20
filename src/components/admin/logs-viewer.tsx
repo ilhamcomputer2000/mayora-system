@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import {
+  ExternalLink,
   Eye,
   Globe,
   Laptop,
@@ -285,6 +286,19 @@ export function LogsViewer({
       const browserVersion = pickStr(after, "browser_version");
       const ip = pickStr(after, "ip");
       const location = pickStr(after, "location");
+      const rawLocationSource = pickStr(after, "location_source");
+      const locationSource: "gps" | "ip" | null =
+        rawLocationSource === "gps"
+          ? "gps"
+          : rawLocationSource === "ip"
+            ? "ip"
+            : location
+              ? "ip"
+              : null;
+      const locationAddress = pickStr(after, "location_address");
+      const locationLat = pickNum(after, "location_lat");
+      const locationLng = pickNum(after, "location_lng");
+      const locationAccuracyM = pickNum(after, "location_accuracy_m");
       const screen = pickStr(after, "screen");
       const dpr = pickNum(after, "device_dpr");
       const userAgent = pickStr(after, "user_agent");
@@ -313,6 +327,11 @@ export function LogsViewer({
         browserVersion,
         ip,
         location,
+        locationSource,
+        locationAddress,
+        locationLat,
+        locationLng,
+        locationAccuracyM,
         screen,
         dpr,
         userAgent,
@@ -361,6 +380,8 @@ export function LogsViewer({
           row.browserVersion ?? "",
           row.ip ?? "",
           row.location ?? "",
+          row.locationAddress ?? "",
+          row.locationSource ?? "",
         ].join(" ")
       );
       return haystack.includes(q);
@@ -475,7 +496,7 @@ export function LogsViewer({
 
       {/* Catatan keterbatasan teknis browser */}
       <p className="rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-[11px] text-[#475569]">
-        Catatan: Informasi merek/tipe perangkat &amp; lokasi bersifat <strong>perkiraan berbasis User-Agent, Client Hints, dan alamat IP</strong> (bukan GPS). Sebagian browser seperti Safari iOS atau Windows membatasi detail merek/seri perangkat demi privasi.
+        Catatan: Lokasi memakai <strong>GPS browser (opsional)</strong> jika diizinkan pengguna untuk login &amp; kirim laporan. Jika ditolak/tidak tersedia, pengguna tetap bisa login dan lokasi otomatis fallback ke <strong>perkiraan alamat IP</strong> (bisa berbeda kota, misal IP Tangerang terbaca Jakarta).
       </p>
 
       {/* Filter Toolbar */}
@@ -653,16 +674,38 @@ export function LogsViewer({
                           <span className="text-[#94A3B8]">-</span>
                         )}
                       </td>
-                      <td className="px-3 py-3 whitespace-nowrap">
+                      <td className="px-3 py-3">
                         {row.ip || row.location ? (
-                          <div>
+                          <div className="space-y-0.5">
                             <p className="font-mono text-[11px] text-[#0F172A] tabular-nums">
                               {row.ip ?? "-"}
                             </p>
-                            <p className="flex items-center gap-1 text-[11px] text-[#64748B]">
-                              <MapPin className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                              {row.location ?? "-"}
-                            </p>
+                            <div className="flex items-start gap-1 text-[11px] text-[#64748B]">
+                              <MapPin
+                                className={cn(
+                                  "mt-0.5 h-3 w-3 shrink-0",
+                                  row.locationSource === "gps"
+                                    ? "text-[#15803D]"
+                                    : "text-[#64748B]"
+                                )}
+                                strokeWidth={1.75}
+                              />
+                              <span className="max-w-[200px]">
+                                {row.location ?? "-"}
+                                {row.locationSource && (
+                                  <span
+                                    className={cn(
+                                      "ml-1 inline-block rounded border px-1 py-0 text-[9px] font-semibold uppercase tracking-wide",
+                                      row.locationSource === "gps"
+                                        ? "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+                                        : "border-[#E2E8F0] bg-[#F1F5F9] text-[#64748B]"
+                                    )}
+                                  >
+                                    {row.locationSource}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
                           </div>
                         ) : (
                           <span className="text-[#94A3B8]">-</span>
@@ -721,7 +764,9 @@ export function LogsViewer({
                           .filter(Boolean)
                           .join(" · ")}
                         {row.ip ? ` · IP ${row.ip}` : ""}
-                        {row.location ? ` · ${row.location}` : ""}
+                        {row.location
+                          ? ` · ${row.location}${row.locationSource ? ` (${row.locationSource.toUpperCase()})` : ""}`
+                          : ""}
                       </p>
                     )}
                   </div>
@@ -808,9 +853,27 @@ export function LogsViewer({
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-[#64748B]">Perkiraan Lokasi (IP)</dt>
+                    <dt className="text-[#64748B]">
+                      {activeDetail.locationSource === "gps"
+                        ? "Lokasi (GPS)"
+                        : "Perkiraan Lokasi (IP)"}
+                    </dt>
                     <dd className="font-medium text-[#0F172A]">
                       {activeDetail.location ?? "-"}
+                      {activeDetail.locationSource && (
+                        <span
+                          className={cn(
+                            "ml-1.5 inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase",
+                            activeDetail.locationSource === "gps"
+                              ? "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+                              : "border-[#E2E8F0] bg-[#F1F5F9] text-[#475569]"
+                          )}
+                        >
+                          {activeDetail.locationSource === "gps"
+                            ? "GPS"
+                            : "Perkiraan IP"}
+                        </span>
+                      )}
                     </dd>
                   </div>
                   <div>
@@ -830,6 +893,44 @@ export function LogsViewer({
                     </dd>
                   </div>
                 </dl>
+
+                {(activeDetail.locationAddress ||
+                  (activeDetail.locationLat !== null &&
+                    activeDetail.locationLng !== null)) && (
+                  <div className="space-y-2 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                    {activeDetail.locationAddress && (
+                      <div>
+                        <p className="font-medium text-[#475569]">
+                          Alamat Lengkap (GPS)
+                        </p>
+                        <p className="mt-0.5 text-[#0F172A]">
+                          {activeDetail.locationAddress}
+                        </p>
+                      </div>
+                    )}
+                    {activeDetail.locationLat !== null &&
+                      activeDetail.locationLng !== null && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                          <span className="font-mono text-[11px] text-[#475569] tabular-nums">
+                            {activeDetail.locationLat},{" "}
+                            {activeDetail.locationLng}
+                            {activeDetail.locationAccuracyM !== null
+                              ? ` (±${activeDetail.locationAccuracyM} m)`
+                              : ""}
+                          </span>
+                          <a
+                            href={`https://www.google.com/maps?q=${activeDetail.locationLat},${activeDetail.locationLng}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F766E] hover:bg-[#F0FDFA]"
+                          >
+                            <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
+                            Buka di Google Maps
+                          </a>
+                        </div>
+                      )}
+                  </div>
+                )}
 
                 {activeDetail.userAgent && (
                   <div className="space-y-1">

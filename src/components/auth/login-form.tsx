@@ -91,7 +91,7 @@ export function LoginForm({
     await recordActivityEvent(
       "USER_LOGIN",
       { role: profile.role },
-      { keepalive: true }
+      { keepalive: true, captureGps: true }
     );
 
     const safeNext =
