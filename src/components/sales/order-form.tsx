@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   Camera,
@@ -10,6 +11,7 @@ import {
   Copy,
   Loader2,
   MessageCircle,
+  MessageSquare,
   Minus,
   Package,
   Plus,
@@ -18,6 +20,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useMessenger } from "@/components/chat/messenger-provider";
 import { recordActivityEvent } from "@/lib/activity-logger";
 import { createClient } from "@/lib/supabase/client";
 import { usePageVisible } from "@/lib/use-page-visible";
@@ -43,7 +46,12 @@ import {
   ImagePreviewDialog,
   type ImagePreviewTarget,
 } from "@/components/ui/image-preview-dialog";
-import type { Product, Profile, TransactionType } from "@/types/database";
+import type {
+  ChatContact,
+  Product,
+  Profile,
+  TransactionType,
+} from "@/types/database";
 
 interface OrderFormProps {
   profile: Profile;
@@ -78,6 +86,7 @@ export function OrderForm({
 }: OrderFormProps) {
   const isAdmin = profile.role === "admin";
   const isPageVisible = usePageVisible();
+  const { contacts: chatContacts } = useMessenger();
   const todayWib = useMemo(() => getTodayWIB(), []);
   const minSalesDate = useMemo(() => addDaysWIB(todayWib, -7), [todayWib]);
   const maxSalesDate = useMemo(() => addDaysWIB(todayWib, 1), [todayWib]);
@@ -111,6 +120,10 @@ export function OrderForm({
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [cartPreviewOpen, setCartPreviewOpen] = useState(false);
   const [copiedWa, setCopiedWa] = useState(false);
+  const [sendingToAdminChat, setSendingToAdminChat] = useState(false);
+  const [sentToAdminChat, setSentToAdminChat] = useState(false);
+  const [adminChatError, setAdminChatError] = useState<string | null>(null);
+  const [sentAdminNames, setSentAdminNames] = useState<string[]>([]);
 
   // Sinkronisasi produk aktif secara ringan jika Admin mengubah katalog (auto-pause saat tab tersembunyi)
   useEffect(() => {
@@ -506,6 +519,9 @@ export function OrderForm({
         waUrl: buildWhatsAppShareUrl(waMessage),
       });
       setCopiedWa(false);
+      setSentToAdminChat(false);
+      setAdminChatError(null);
+      setSentAdminNames([]);
       setShareDialogOpen(true);
 
       const modeLabel = mode === "penjualan" ? "Penjualan" : "Permintaan Barang";
@@ -538,6 +554,63 @@ export function OrderForm({
     } finally {
       submittingRef.current = false;
       setIsSubmitting(false);
+    }
+  }
+
+  async function handleSendToAdminChat() {
+    if (!lastSubmitted || sendingToAdminChat || sentToAdminChat) return;
+    setSendingToAdminChat(true);
+    setAdminChatError(null);
+
+    try {
+      let adminTargets: ChatContact[] = chatContacts.filter(
+        (c) => c.role === "admin" && c.id !== profile.id
+      );
+
+      if (adminTargets.length === 0) {
+        const res = await fetch("/api/chat/contacts", { cache: "no-store" });
+        if (res.ok) {
+          const json = (await res.json()) as { contacts?: ChatContact[] };
+          adminTargets = (json.contacts ?? []).filter(
+            (c) => c.role === "admin" && c.id !== profile.id
+          );
+        }
+      }
+
+      if (adminTargets.length === 0) {
+        setAdminChatError("Belum ada akun Admin aktif yang tersedia untuk menerima chat.");
+        return;
+      }
+
+      const rawText = lastSubmitted.waMessage.replace(/\*/g, "").trim();
+      const bodyText =
+        rawText.length > 2000
+          ? `${rawText.slice(0, 1980).trimEnd()}\n... (terpotong)`
+          : rawText;
+
+      const rows = adminTargets.map((admin) => ({
+        room_type: "direct" as const,
+        sender_id: profile.id,
+        recipient_id: admin.id,
+        message_type: "text" as const,
+        body: bodyText,
+      }));
+
+      const supabase = createClient();
+      const { error } = await supabase.from("chat_messages").insert(rows);
+      if (error) {
+        setAdminChatError(
+          error.message || "Gagal mengirim pesan ke chat Admin."
+        );
+        return;
+      }
+
+      setSentToAdminChat(true);
+      setSentAdminNames(adminTargets.map((a) => a.full_name));
+    } catch {
+      setAdminChatError("Koneksi gagal saat mengirim pesan ke chat Admin.");
+    } finally {
+      setSendingToAdminChat(false);
     }
   }
 
@@ -1535,38 +1608,96 @@ export function OrderForm({
                       Tujuan Admin: {ADMIN_WHATSAPP_DISPLAY}
                     </p>
                   </div>
-                  <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 font-sans text-xs leading-relaxed text-[#0F172A]">
+                  <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 font-sans text-xs leading-relaxed text-[#0F172A]">
                     {lastSubmitted.waMessage}
                   </pre>
                 </div>
 
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <a
-                    href={lastSubmitted.waUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="pressable inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-md bg-[#15803D] px-4 text-sm font-medium text-white hover:bg-[#166534]"
+                {adminChatError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-md border border-[#FECDD3] bg-[#FFF1F2] px-3 py-2 text-xs text-[#BE123C]"
                   >
-                    <MessageCircle className="h-4 w-4" strokeWidth={1.75} />
-                    Kirim ke WhatsApp
-                  </a>
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <span>{adminChatError}</span>
+                  </div>
+                )}
+
+                {sentToAdminChat && (
+                  <div
+                    role="status"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-3 py-2 text-xs text-[#15803D]"
+                  >
+                    <span className="flex items-center gap-1.5 font-medium">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                      Terkirim ke chat Admin
+                      {sentAdminNames.length > 0
+                        ? ` (${sentAdminNames.join(", ")})`
+                        : ""}
+                    </span>
+                    <Link
+                      href={isAdmin ? "/admin/chat" : "/chat"}
+                      className="font-semibold underline underline-offset-2 hover:opacity-80"
+                    >
+                      Buka Chat
+                    </Link>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-2">
                   <Button
-                    variant="outline"
-                    onClick={() => void handleCopyWaMessage()}
-                    className="shrink-0"
+                    type="button"
+                    variant="sales"
+                    className="h-11 w-full shrink-0"
+                    onClick={() => void handleSendToAdminChat()}
+                    disabled={sendingToAdminChat || sentToAdminChat}
                   >
-                    {copiedWa ? (
+                    {sendingToAdminChat ? (
                       <>
-                        <Check className="h-4 w-4 text-[#15803D]" strokeWidth={2} />
-                        Tersalin
+                        <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+                        Mengirim ke Chat Admin...
+                      </>
+                    ) : sentToAdminChat ? (
+                      <>
+                        <Check className="h-4 w-4" strokeWidth={2} />
+                        Terkirim ke Chat Admin
                       </>
                     ) : (
                       <>
-                        <Copy className="h-4 w-4" strokeWidth={1.75} />
-                        Salin Teks
+                        <MessageSquare className="h-4 w-4" strokeWidth={1.75} />
+                        Kirim Chat ke Admin (Aplikasi)
                       </>
                     )}
                   </Button>
+
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <a
+                      href={lastSubmitted.waUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="pressable inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-md bg-[#15803D] px-4 text-sm font-medium text-white hover:bg-[#166534] sm:flex-1"
+                    >
+                      <MessageCircle className="h-4 w-4" strokeWidth={1.75} />
+                      Kirim ke WhatsApp
+                    </a>
+                    <Button
+                      variant="outline"
+                      onClick={() => void handleCopyWaMessage()}
+                      className="h-11 shrink-0"
+                    >
+                      {copiedWa ? (
+                        <>
+                          <Check className="h-4 w-4 text-[#15803D]" strokeWidth={2} />
+                          Tersalin
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-4 w-4" strokeWidth={1.75} />
+                          Salin Teks
+                        </>
+                      )}
+                    </Button>
+                  </div>
                 </div>
 
                 <div className="flex justify-end border-t border-[#E2E8F0] pt-3">
