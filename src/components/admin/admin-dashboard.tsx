@@ -8,6 +8,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FileDown,
   Loader2,
   Package,
   Pencil,
@@ -20,6 +21,10 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { formatDateID, formatDateTimeWIB, getTodayWIB } from "@/lib/date";
 import { cn, formatNumber, formatRupiah, normalizeSearch } from "@/lib/utils";
+import {
+  downloadSingleTransactionPdf,
+  downloadTransactionsPdfZip,
+} from "@/lib/transaction-pdf";
 import type { RequestFulfillmentInfo } from "@/lib/request-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -117,6 +122,11 @@ export function AdminDashboard({
 
   const [deleteTrx, setDeleteTrx] = useState<TransactionWithItems | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [downloadingZip, setDownloadingZip] = useState(false);
 
   const [fulfillTrx, setFulfillTrx] = useState<TransactionWithItems | null>(null);
   const [fulfillAddStock, setFulfillAddStock] = useState(true);
@@ -341,6 +351,157 @@ export function AdminDashboard({
     [filteredTransactions, page, pageSize]
   );
 
+  const selectedTransactions = useMemo(
+    () => filteredTransactions.filter((t) => selectedIds.has(t.id)),
+    [filteredTransactions, selectedIds]
+  );
+
+  const allPageSelected =
+    paginatedTransactions.length > 0 &&
+    paginatedTransactions.every((t) => selectedIds.has(t.id));
+
+  const somePageSelected =
+    paginatedTransactions.some((t) => selectedIds.has(t.id)) && !allPageSelected;
+
+  const allFilteredSelected =
+    filteredTransactions.length > 0 &&
+    selectedTransactions.length === filteredTransactions.length;
+
+  function clearSelection() {
+    setSelectedIds(new Set());
+  }
+
+  function toggleSelectOne(trxId: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(trxId)) next.delete(trxId);
+      else next.add(trxId);
+      return next;
+    });
+  }
+
+  function toggleSelectPage() {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        for (const t of paginatedTransactions) next.delete(t.id);
+      } else {
+        for (const t of paginatedTransactions) next.add(t.id);
+      }
+      return next;
+    });
+  }
+
+  function selectAllFiltered() {
+    setSelectedIds(new Set(filteredTransactions.map((t) => t.id)));
+  }
+
+  function handleDownloadSinglePdf(trx: TransactionWithItems) {
+    try {
+      downloadSingleTransactionPdf(
+        trx,
+        productPriceMap,
+        fulfillmentMap[trx.id]
+      );
+    } catch {
+      setFeedback({
+        kind: "error",
+        text: "Gagal membuat file PDF. Coba ulangi.",
+      });
+    }
+  }
+
+  async function handleDownloadSelectedZip() {
+    if (selectedTransactions.length === 0 || downloadingZip) return;
+    setDownloadingZip(true);
+    setFeedback(null);
+    try {
+      await downloadTransactionsPdfZip(
+        selectedTransactions,
+        productPriceMap,
+        fulfillmentMap
+      );
+      setFeedback({
+        kind: "success",
+        text: `Berhasil mengunduh ${selectedTransactions.length} laporan PDF dalam file ZIP.`,
+      });
+    } catch {
+      setFeedback({
+        kind: "error",
+        text: "Gagal membuat file ZIP PDF. Coba ulangi.",
+      });
+    } finally {
+      setDownloadingZip(false);
+    }
+  }
+
+  async function handleConfirmBulkDelete() {
+    if (selectedTransactions.length === 0 || bulkDeleting) return;
+    setBulkDeleting(true);
+    setFeedback(null);
+
+    const idsToDelete = selectedTransactions.map((t) => t.id);
+    try {
+      const res = await fetch("/api/admin/transactions/bulk-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: idsToDelete }),
+      });
+
+      const json = (await res.json()) as {
+        error?: string;
+        deletedCount?: number;
+        failed?: Array<{ id: string; message: string }>;
+        storageCleanupFailed?: boolean;
+      };
+
+      if (!res.ok) {
+        setBulkDeleteOpen(false);
+        setFeedback({
+          kind: "error",
+          text: json.error ?? "Gagal menghapus transaksi terpilih.",
+        });
+        return;
+      }
+
+      const deletedCount = json.deletedCount ?? 0;
+      const failedCount = json.failed?.length ?? 0;
+      const storageNote = json.storageCleanupFailed
+        ? " (Sebagian file lampiran gagal dibersihkan.)"
+        : "";
+
+      setBulkDeleteOpen(false);
+      clearSelection();
+
+      if (deletedCount > 0 && failedCount === 0) {
+        setFeedback({
+          kind: "success",
+          text: `Berhasil menghapus ${deletedCount} transaksi terpilih dan tercatat ke audit log.${storageNote}`,
+        });
+      } else if (deletedCount > 0 && failedCount > 0) {
+        setFeedback({
+          kind: "error",
+          text: `Berhasil menghapus ${deletedCount} transaksi. ${failedCount} transaksi gagal dihapus.${storageNote}`,
+        });
+      } else {
+        setFeedback({
+          kind: "error",
+          text: "Tidak ada transaksi yang berhasil dihapus.",
+        });
+      }
+
+      await fetchLatestTransactions(false);
+    } catch {
+      setBulkDeleteOpen(false);
+      setFeedback({
+        kind: "error",
+        text: "Koneksi gagal saat menghapus transaksi terpilih.",
+      });
+    } finally {
+      setBulkDeleting(false);
+    }
+  }
+
   const exportUrl = useMemo(() => {
     const params = new URLSearchParams();
     if (typeFilter !== "all") params.set("type", typeFilter);
@@ -511,7 +672,14 @@ export function AdminDashboard({
         return;
       }
 
+      const deletedId = deleteTrx.id;
       setDeleteTrx(null);
+      setSelectedIds((prev) => {
+        if (!prev.has(deletedId)) return prev;
+        const next = new Set(prev);
+        next.delete(deletedId);
+        return next;
+      });
       setFeedback({
         kind: "success",
         text: "Transaksi berhasil dihapus dan dicatat ke audit log.",
@@ -662,6 +830,7 @@ export function AdminDashboard({
               onChange={(e) => {
                 setSearchText(e.target.value);
                 setPage(1);
+                clearSelection();
               }}
               placeholder="Cari SKU, nama produk, sales, atau catatan..."
               className="h-10 pl-9"
@@ -673,6 +842,7 @@ export function AdminDashboard({
             onChange={(e) => {
               setTypeFilter(e.target.value as "all" | TransactionType);
               setPage(1);
+              clearSelection();
             }}
             aria-label="Filter jenis transaksi"
             className="h-10 rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A]/20"
@@ -687,6 +857,7 @@ export function AdminDashboard({
             onChange={(e) => {
               setSalesFilter(e.target.value);
               setPage(1);
+              clearSelection();
             }}
             aria-label="Filter nama Sales"
             className="h-10 rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A]/20"
@@ -706,6 +877,7 @@ export function AdminDashboard({
               onChange={(e) => {
                 setFromDate(e.target.value);
                 setPage(1);
+                clearSelection();
               }}
               aria-label="Tanggal mulai"
               className="h-10 px-2 text-xs tabular-nums"
@@ -716,6 +888,7 @@ export function AdminDashboard({
               onChange={(e) => {
                 setToDate(e.target.value);
                 setPage(1);
+                clearSelection();
               }}
               aria-label="Tanggal akhir"
               className="h-10 px-2 text-xs tabular-nums"
@@ -737,6 +910,7 @@ export function AdminDashboard({
                 setSalesFilter("");
                 setSearchText("");
                 setPage(1);
+                clearSelection();
               }}
               className="font-medium text-[#0F766E] hover:underline cursor-pointer"
             >
@@ -745,6 +919,65 @@ export function AdminDashboard({
           </div>
         )}
       </section>
+
+      {/* Bar Aksi Seleksi Massal (Download PDF ZIP / Hapus) */}
+      {selectedTransactions.length > 0 && (
+        <div
+          role="region"
+          aria-label="Aksi transaksi terpilih"
+          className="flex flex-col gap-2.5 rounded-lg border border-[#99F6E4] bg-[#F0FDFA] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#0F172A]">
+            <span className="font-semibold tabular-nums">
+              {formatNumber(selectedTransactions.length)} transaksi dipilih
+            </span>
+            {!allFilteredSelected &&
+              filteredTransactions.length > paginatedTransactions.length && (
+                <button
+                  type="button"
+                  onClick={selectAllFiltered}
+                  className="font-medium text-[#0F766E] underline underline-offset-2 hover:text-[#115E59] cursor-pointer tabular-nums"
+                >
+                  Pilih semua {formatNumber(filteredTransactions.length)} transaksi
+                </button>
+              )}
+            <button
+              type="button"
+              onClick={clearSelection}
+              className="font-medium text-[#475569] underline underline-offset-2 hover:text-[#0F172A] cursor-pointer"
+            >
+              Batalkan pilihan
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="sales"
+              size="sm"
+              onClick={() => void handleDownloadSelectedZip()}
+              disabled={downloadingZip || bulkDeleting}
+            >
+              {downloadingZip ? (
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+              ) : (
+                <FileDown className="h-4 w-4" strokeWidth={1.75} />
+              )}
+              Download PDF (.zip) ({formatNumber(selectedTransactions.length)})
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => {
+                setFeedback(null);
+                setBulkDeleteOpen(true);
+              }}
+              disabled={bulkDeleting || downloadingZip}
+            >
+              <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+              Hapus Terpilih ({formatNumber(selectedTransactions.length)})
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Tabel Transaksi Desktop */}
       <section className="overflow-hidden rounded-lg border border-[#E2E8F0] bg-white">
@@ -763,15 +996,28 @@ export function AdminDashboard({
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-medium text-[#475569]">
-                    <th className="px-4 py-3 whitespace-nowrap">Tanggal</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Jenis</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Nama Sales</th>
-                    <th className="px-4 py-3 text-right whitespace-nowrap">SKU</th>
-                    <th className="px-4 py-3 text-right whitespace-nowrap">Total QTY</th>
-                    <th className="px-4 py-3 text-right whitespace-nowrap">Total Harga</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Catatan</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Terakhir Diupdate</th>
-                    <th className="px-4 py-3 text-right whitespace-nowrap">Aksi</th>
+                    <th className="w-10 px-3 py-3">
+                      <input
+                        type="checkbox"
+                        checked={allPageSelected}
+                        ref={(el) => {
+                          if (el) el.indeterminate = somePageSelected;
+                        }}
+                        onChange={toggleSelectPage}
+                        disabled={paginatedTransactions.length === 0}
+                        aria-label="Pilih semua transaksi di halaman ini"
+                        className="h-4 w-4 rounded border-[#CBD5E1] accent-[#0F766E] cursor-pointer align-middle"
+                      />
+                    </th>
+                    <th className="px-3 py-3 whitespace-nowrap">Tanggal</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Jenis</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Nama Sales</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">SKU</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Total QTY</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Total Harga</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Catatan</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Diupdate</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0]">
@@ -781,10 +1027,26 @@ export function AdminDashboard({
                     const totalHarga = getTransactionTotalHarga(trx);
                     const isSales = trx.type === "penjualan";
                     const edited = wasEditedByAdmin(trx);
+                    const isSelected = selectedIds.has(trx.id);
 
                     return (
-                      <tr key={trx.id} className="hover:bg-[#F8FAFC]">
-                        <td className="px-4 py-3 whitespace-nowrap">
+                      <tr
+                        key={trx.id}
+                        className={cn(
+                          "hover:bg-[#F8FAFC]",
+                          isSelected && "bg-[#F0FDFA]/80 hover:bg-[#F0FDFA]"
+                        )}
+                      >
+                        <td className="w-10 px-3 py-3">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectOne(trx.id)}
+                            aria-label={`Pilih transaksi ${trx.sales_name_snapshot}`}
+                            className="h-4 w-4 rounded border-[#CBD5E1] accent-[#0F766E] cursor-pointer align-middle"
+                          />
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
                           <p className="text-sm font-medium text-[#0F172A] tabular-nums">
                             {formatDateID(trx.trx_date)}
                           </p>
@@ -792,7 +1054,7 @@ export function AdminDashboard({
                             {formatDateTimeWIB(trx.created_at)}
                           </p>
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td className="px-3 py-3 whitespace-nowrap">
                           <div className="flex flex-col items-start gap-1">
                             <Badge variant={isSales ? "sales" : "request"}>
                               {isSales ? "Penjualan" : "Permintaan"}
@@ -811,18 +1073,18 @@ export function AdminDashboard({
                               ))}
                           </div>
                         </td>
-                        <td className="px-4 py-3 font-medium text-[#0F172A]">
+                        <td className="px-3 py-3 font-medium text-[#0F172A]">
                           {trx.sales_name_snapshot}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono text-sm text-[#0F172A] tabular-nums">
+                        <td className="px-3 py-3 text-right font-mono text-sm text-[#0F172A] tabular-nums">
                           {formatNumber(items.length)}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono text-sm font-semibold text-[#0F172A] tabular-nums">
+                        <td className="px-3 py-3 text-right font-mono text-sm font-semibold text-[#0F172A] tabular-nums">
                           {formatNumber(totalQty)}
                         </td>
                         <td
                           className={cn(
-                            "px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap",
+                            "px-3 py-3 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap",
                             totalHarga > 0
                               ? isSales
                                 ? "text-[#0F766E]"
@@ -832,10 +1094,10 @@ export function AdminDashboard({
                         >
                           {totalHarga > 0 ? formatRupiah(totalHarga) : "-"}
                         </td>
-                        <td className="max-w-[200px] truncate px-4 py-3 text-xs text-[#475569]">
+                        <td className="max-w-[140px] truncate px-3 py-3 text-xs text-[#475569]">
                           {trx.notes ?? "-"}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-xs tabular-nums">
+                        <td className="px-3 py-3 whitespace-nowrap text-xs tabular-nums">
                           {edited ? (
                             <span className="font-medium text-[#0F172A]">
                               {formatDateTimeWIB(trx.updated_at)}
@@ -844,46 +1106,62 @@ export function AdminDashboard({
                             <span className="text-[#94A3B8]">-</span>
                           )}
                         </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center justify-end gap-1">
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-0.5">
                             {!isSales &&
                               fulfillmentMap[trx.id]?.status !== "selesai" && (
                                 <Button
                                   variant="outline"
                                   size="sm"
-                                  className="h-8 border-[#BBF7D0] bg-[#F0FDF4] text-xs text-[#15803D] hover:bg-[#DCFCE7]"
+                                  className="h-8 border-[#BBF7D0] bg-[#F0FDF4] px-2 text-xs text-[#15803D] hover:bg-[#DCFCE7]"
                                   onClick={() => {
                                     setFulfillAddStock(true);
                                     setFulfillNote("");
                                     setFulfillTrx(trx);
                                   }}
+                                  title="Update stok & selesaikan permintaan"
                                 >
                                   <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                                  Selesaikan
+                                  Selesai
                                 </Button>
                               )}
                             <Button
                               variant="ghost"
                               size="sm"
+                              className="h-8 w-8 px-0"
                               onClick={() => setDetailTrx(trx)}
                               aria-label="Lihat detail"
+                              title="Lihat detail"
                             >
                               <Eye className="h-4 w-4" strokeWidth={1.75} />
                             </Button>
                             <Button
                               variant="ghost"
                               size="sm"
+                              className="h-8 w-8 px-0 text-[#0F766E] hover:bg-[#F0FDFA] hover:text-[#0F766E]"
+                              onClick={() => handleDownloadSinglePdf(trx)}
+                              aria-label={`Download PDF ${trx.sales_name_snapshot}`}
+                              title={`Download PDF (${trx.sales_name_snapshot}.pdf)`}
+                            >
+                              <FileDown className="h-4 w-4" strokeWidth={1.75} />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-8 w-8 px-0"
                               onClick={() => openEditModal(trx)}
                               aria-label="Edit transaksi"
+                              title="Edit transaksi"
                             >
                               <Pencil className="h-4 w-4" strokeWidth={1.75} />
                             </Button>
                             <Button
                               variant="ghost"
                               size="sm"
-                              className="text-[#BE123C] hover:bg-[#FFF1F2] hover:text-[#BE123C]"
+                              className="h-8 w-8 px-0 text-[#BE123C] hover:bg-[#FFF1F2] hover:text-[#BE123C]"
                               onClick={() => setDeleteTrx(trx)}
                               aria-label="Hapus transaksi"
+                              title="Hapus transaksi"
                             >
                               <Trash2 className="h-4 w-4" strokeWidth={1.75} />
                             </Button>
@@ -897,56 +1175,86 @@ export function AdminDashboard({
             </div>
 
             {/* List Mobile */}
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 md:hidden">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[#475569]">
+                <input
+                  type="checkbox"
+                  checked={allPageSelected}
+                  ref={(el) => {
+                    if (el) el.indeterminate = somePageSelected;
+                  }}
+                  onChange={toggleSelectPage}
+                  className="h-4 w-4 rounded border-[#CBD5E1] accent-[#0F766E] cursor-pointer"
+                />
+                Pilih semua di halaman ini
+              </label>
+            </div>
             <ul className="divide-y divide-[#E2E8F0] md:hidden">
               {paginatedTransactions.map((trx) => {
                 const items = trx.transaction_items ?? [];
                 const totalQty = items.reduce((s, i) => s + i.qty, 0);
                 const isSales = trx.type === "penjualan";
+                const isSelected = selectedIds.has(trx.id);
                 return (
-                  <li key={trx.id} className="space-y-2.5 px-3.5 py-3">
+                  <li
+                    key={trx.id}
+                    className={cn(
+                      "space-y-2.5 px-3.5 py-3",
+                      isSelected && "bg-[#F0FDFA]/80"
+                    )}
+                  >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge variant={isSales ? "sales" : "request"}>
-                            {isSales ? "Penjualan" : "Permintaan Barang"}
-                          </Badge>
-                          {!isSales &&
-                            (fulfillmentMap[trx.id]?.status === "selesai" ? (
-                              <Badge variant="success" className="gap-1 text-[10px]">
-                                <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
-                                Selesai Diperbarui
-                              </Badge>
-                            ) : (
-                              <Badge variant="request" className="gap-1 text-[10px]">
-                                <Clock className="h-3 w-3" strokeWidth={1.75} />
-                                Menunggu Update
-                              </Badge>
-                            ))}
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectOne(trx.id)}
+                          aria-label={`Pilih transaksi ${trx.sales_name_snapshot}`}
+                          className="mt-1 h-4 w-4 shrink-0 rounded border-[#CBD5E1] accent-[#0F766E] cursor-pointer"
+                        />
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant={isSales ? "sales" : "request"}>
+                              {isSales ? "Penjualan" : "Permintaan Barang"}
+                            </Badge>
+                            {!isSales &&
+                              (fulfillmentMap[trx.id]?.status === "selesai" ? (
+                                <Badge variant="success" className="gap-1 text-[10px]">
+                                  <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
+                                  Selesai Diperbarui
+                                </Badge>
+                              ) : (
+                                <Badge variant="request" className="gap-1 text-[10px]">
+                                  <Clock className="h-3 w-3" strokeWidth={1.75} />
+                                  Menunggu Update
+                                </Badge>
+                              ))}
+                          </div>
+                          <p className="text-sm font-semibold text-[#0F172A]">
+                            {trx.sales_name_snapshot}
+                          </p>
+                          <p className="text-xs text-[#475569] tabular-nums">
+                            {formatDateID(trx.trx_date)} · {formatNumber(items.length)} SKU ·{" "}
+                            {formatNumber(totalQty)} QTY
+                          </p>
+                          {getTransactionTotalHarga(trx) > 0 && (
+                            <p
+                              className={cn(
+                                "font-mono text-xs font-semibold tabular-nums",
+                                isSales ? "text-[#0F766E]" : "text-[#B45309]"
+                              )}
+                            >
+                              Total Harga: {formatRupiah(getTransactionTotalHarga(trx))}
+                            </p>
+                          )}
+                          {wasEditedByAdmin(trx) && (
+                            <p className="text-[11px] text-[#64748B] tabular-nums">
+                              Diupdate: {formatDateTimeWIB(trx.updated_at)}
+                            </p>
+                          )}
                         </div>
-                        <p className="text-sm font-semibold text-[#0F172A]">
-                          {trx.sales_name_snapshot}
-                        </p>
-                        <p className="text-xs text-[#475569] tabular-nums">
-                          {formatDateID(trx.trx_date)} · {formatNumber(items.length)} SKU ·{" "}
-                          {formatNumber(totalQty)} QTY
-                        </p>
-                        {getTransactionTotalHarga(trx) > 0 && (
-                          <p
-                            className={cn(
-                              "font-mono text-xs font-semibold tabular-nums",
-                              isSales ? "text-[#0F766E]" : "text-[#B45309]"
-                            )}
-                          >
-                            Total Harga: {formatRupiah(getTransactionTotalHarga(trx))}
-                          </p>
-                        )}
-                        {wasEditedByAdmin(trx) && (
-                          <p className="text-[11px] text-[#64748B] tabular-nums">
-                            Diupdate: {formatDateTimeWIB(trx.updated_at)}
-                          </p>
-                        )}
                       </div>
-                      <div className="flex items-center gap-1">
+                      <div className="flex shrink-0 items-center gap-1">
                         <Button
                           variant="outline"
                           size="sm"
@@ -955,6 +1263,15 @@ export function AdminDashboard({
                           aria-label="Lihat detail"
                         >
                           <Eye className="h-4 w-4" strokeWidth={1.75} />
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-9 w-9 border-[#99F6E4] px-0 text-[#0F766E]"
+                          onClick={() => handleDownloadSinglePdf(trx)}
+                          aria-label={`Download PDF ${trx.sales_name_snapshot}`}
+                        >
+                          <FileDown className="h-4 w-4" strokeWidth={1.75} />
                         </Button>
                         <Button
                           variant="outline"
@@ -1173,9 +1490,17 @@ export function AdminDashboard({
                     </div>
                   )}
 
-                {detailTrx.type === "permintaan_barang" &&
-                  fulfillmentMap[detailTrx.id]?.status !== "selesai" && (
-                    <div className="flex justify-end border-t border-[#E2E8F0] pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] pt-3">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleDownloadSinglePdf(detailTrx)}
+                  >
+                    <FileDown className="h-4 w-4 text-[#0F766E]" strokeWidth={1.75} />
+                    Download PDF ({detailTrx.sales_name_snapshot}.pdf)
+                  </Button>
+                  {detailTrx.type === "permintaan_barang" &&
+                    fulfillmentMap[detailTrx.id]?.status !== "selesai" && (
                       <Button
                         variant="sales"
                         size="sm"
@@ -1190,8 +1515,8 @@ export function AdminDashboard({
                         <CheckCircle2 className="h-4 w-4" strokeWidth={1.75} />
                         Update Stok &amp; Selesaikan Permintaan
                       </Button>
-                    </div>
-                  )}
+                    )}
+                </div>
               </div>
             </>
           )}
@@ -1449,6 +1774,65 @@ export function AdminDashboard({
               </div>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog Konfirmasi Hapus Massal Transaksi */}
+      <Dialog
+        open={bulkDeleteOpen}
+        onOpenChange={(o) => {
+          if (!o && !bulkDeleting) setBulkDeleteOpen(false);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              Hapus {formatNumber(selectedTransactions.length)} Transaksi Terpilih?
+            </DialogTitle>
+            <DialogDescription>
+              Seluruh transaksi yang dipilih akan dihapus permanen beserta lampirannya dan dicatat ke audit log.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-48 space-y-1.5 overflow-y-auto rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-xs">
+            {selectedTransactions.slice(0, 8).map((trx) => (
+              <li
+                key={trx.id}
+                className="flex items-baseline justify-between gap-2 text-[#0F172A]"
+              >
+                <span className="truncate font-medium">
+                  {trx.sales_name_snapshot}
+                </span>
+                <span className="shrink-0 font-mono text-[11px] text-[#475569] tabular-nums">
+                  {formatDateID(trx.trx_date)} ·{" "}
+                  {trx.type === "penjualan" ? "Penjualan" : "Permintaan"}
+                </span>
+              </li>
+            ))}
+            {selectedTransactions.length > 8 && (
+              <li className="pt-1 text-[11px] font-medium text-[#475569] tabular-nums">
+                ...dan {formatNumber(selectedTransactions.length - 8)} transaksi lainnya
+              </li>
+            )}
+          </ul>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              variant="outline"
+              onClick={() => setBulkDeleteOpen(false)}
+              disabled={bulkDeleting}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => void handleConfirmBulkDelete()}
+              disabled={bulkDeleting}
+            >
+              {bulkDeleting && (
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+              )}
+              Hapus Permanen ({formatNumber(selectedTransactions.length)})
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
 

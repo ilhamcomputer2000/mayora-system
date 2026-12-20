@@ -126,6 +126,13 @@ export const syncStockRequestsSchema = z.object({
   newStock: z.number().int().min(0),
 });
 
+export const bulkDeleteTransactionsSchema = z.object({
+  ids: z
+    .array(z.string().uuid("ID transaksi tidak valid"))
+    .min(1, "Pilih minimal 1 transaksi untuk dihapus")
+    .max(200, "Maksimal 200 transaksi dapat dihapus sekaligus"),
+});
+
 export const createUserSchema = z.object({
   email: z.string().trim().email("Format email tidak valid"),
   password: z
