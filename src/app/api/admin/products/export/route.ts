@@ -14,6 +14,7 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const filterMode = searchParams.get("filter") ?? "all";
+  const stockFilter = searchParams.get("stock") ?? "all";
   const queryText = normalizeSearch(searchParams.get("q") ?? "");
 
   const supabase = await createClient();
@@ -47,6 +48,9 @@ export async function GET(request: Request) {
     if (filterMode === "duplicate" && !isDup) return false;
     if (filterMode === "active" && !p.is_active) return false;
     if (filterMode === "inactive" && p.is_active) return false;
+    const stock = Number(p.stok ?? 0);
+    if (stockFilter === "ready" && stock <= 0) return false;
+    if (stockFilter === "empty" && stock > 0) return false;
     if (!queryText) return true;
 
     const haystack = normalizeSearch(

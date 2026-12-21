@@ -42,6 +42,7 @@ import {
 import type { Product } from "@/types/database";
 
 type FilterMode = "all" | "duplicate" | "active" | "inactive";
+type StockFilter = "all" | "ready" | "empty";
 
 interface ImportProductRowResult {
   row: number;
@@ -115,6 +116,7 @@ export function ProductManager({
   const [products, setProducts] = useState<Product[]>(initialProducts);
   const [search, setSearch] = useState("");
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
+  const [stockFilter, setStockFilter] = useState<StockFilter>("all");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<PageSize>(10);
   const [feedback, setFeedback] = useState<{
@@ -190,8 +192,7 @@ export function ProductManager({
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b, "id"));
   }, [products]);
 
-  const filteredProducts = useMemo(() => {
-    const needle = normalizeSearch(search);
+  const statusFilteredProducts = useMemo(() => {
     return products.filter((p) => {
       const isDup =
         Boolean(p.source_row_note) ||
@@ -199,6 +200,30 @@ export function ProductManager({
       if (filterMode === "duplicate" && !isDup) return false;
       if (filterMode === "active" && !p.is_active) return false;
       if (filterMode === "inactive" && p.is_active) return false;
+      return true;
+    });
+  }, [products, filterMode, duplicateSkuSet]);
+
+  const stockCounts = useMemo(() => {
+    let ready = 0;
+    let empty = 0;
+    for (const p of statusFilteredProducts) {
+      if (Number(p.stok ?? 0) > 0) ready += 1;
+      else empty += 1;
+    }
+    return {
+      all: statusFilteredProducts.length,
+      ready,
+      empty,
+    };
+  }, [statusFilteredProducts]);
+
+  const filteredProducts = useMemo(() => {
+    const needle = normalizeSearch(search);
+    return statusFilteredProducts.filter((p) => {
+      const stock = Number(p.stok ?? 0);
+      if (stockFilter === "ready" && stock <= 0) return false;
+      if (stockFilter === "empty" && stock > 0) return false;
       if (!needle) return true;
 
       const haystack = normalizeSearch(
@@ -206,7 +231,7 @@ export function ProductManager({
       );
       return haystack.includes(needle);
     });
-  }, [products, search, filterMode, duplicateSkuSet]);
+  }, [statusFilteredProducts, stockFilter, search]);
 
   const { pageItems: paginatedProducts, safePage } = useMemo(
     () => paginateItems(filteredProducts, page, pageSize),
@@ -232,10 +257,11 @@ export function ProductManager({
   const exportUrl = useMemo(() => {
     const params = new URLSearchParams();
     if (filterMode !== "all") params.set("filter", filterMode);
+    if (stockFilter !== "all") params.set("stock", stockFilter);
     if (search.trim()) params.set("q", search.trim());
     const qs = params.toString();
     return qs ? `/api/admin/products/export?${qs}` : "/api/admin/products/export";
-  }, [filterMode, search]);
+  }, [filterMode, stockFilter, search]);
 
   const instanceId = useId();
   const isPageVisible = usePageVisible();
@@ -902,53 +928,107 @@ export function ProductManager({
       )}
 
       {/* Filter */}
-      <div className="flex flex-col gap-2.5 rounded-lg border border-[#E2E8F0] bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 sm:max-w-md">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
-            strokeWidth={1.75}
-          />
-          <Input
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-              clearSelection();
-            }}
-            placeholder="Cari SKU, nama, kategori, area cover, atau TL..."
-            className="h-10 pl-9"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              { key: "all", label: `Semua (${products.length})` },
-              { key: "duplicate", label: `Review Duplikat (${duplicateCount})` },
-              { key: "active", label: "Aktif" },
-              { key: "inactive", label: "Nonaktif" },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => {
-                setFilterMode(item.key);
+      <div className="space-y-2.5 rounded-lg border border-[#E2E8F0] bg-white p-3.5">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative flex-1 sm:max-w-md">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+              strokeWidth={1.75}
+            />
+            <Input
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
                 setPage(1);
                 clearSelection();
               }}
-              className={cn(
-                "h-9 rounded-md border px-3 text-xs font-medium transition-colors cursor-pointer tabular-nums",
-                filterMode === item.key
-                  ? item.key === "duplicate"
-                    ? "border-[#B45309] bg-[#B45309] text-white"
-                    : "border-[#0F172A] bg-[#0F172A] text-white"
-                  : "border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F8FAFC]"
-              )}
-            >
-              {item.label}
-            </button>
-          ))}
+              placeholder="Cari SKU, nama, kategori, area cover, atau TL..."
+              className="h-10 pl-9"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { key: "all", label: `Semua (${products.length})` },
+                { key: "duplicate", label: `Review Duplikat (${duplicateCount})` },
+                { key: "active", label: "Aktif" },
+                { key: "inactive", label: "Nonaktif" },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => {
+                  setFilterMode(item.key);
+                  setPage(1);
+                  clearSelection();
+                }}
+                className={cn(
+                  "h-9 rounded-md border px-3 text-xs font-medium transition-colors cursor-pointer tabular-nums",
+                  filterMode === item.key
+                    ? item.key === "duplicate"
+                      ? "border-[#B45309] bg-[#B45309] text-white"
+                      : "border-[#0F172A] bg-[#0F172A] text-white"
+                    : "border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F8FAFC]"
+                )}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-[#E2E8F0] pt-2.5">
+          <span className="mr-1 text-xs font-medium text-[#64748B]">Stok:</span>
+          <button
+            type="button"
+            onClick={() => {
+              setStockFilter("all");
+              setPage(1);
+              clearSelection();
+            }}
+            className={cn(
+              "h-8 rounded-md border px-3 text-xs font-medium transition-colors cursor-pointer tabular-nums whitespace-nowrap",
+              stockFilter === "all"
+                ? "border-[#0F172A] bg-[#0F172A] text-white"
+                : "border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F8FAFC]"
+            )}
+          >
+            All Stok ({formatNumber(stockCounts.all)})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setStockFilter("ready");
+              setPage(1);
+              clearSelection();
+            }}
+            className={cn(
+              "h-8 rounded-md border px-3 text-xs font-medium transition-colors cursor-pointer tabular-nums whitespace-nowrap",
+              stockFilter === "ready"
+                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                : "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]"
+            )}
+          >
+            Stok Ready ({formatNumber(stockCounts.ready)})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setStockFilter("empty");
+              setPage(1);
+              clearSelection();
+            }}
+            className={cn(
+              "h-8 rounded-md border px-3 text-xs font-medium transition-colors cursor-pointer tabular-nums whitespace-nowrap",
+              stockFilter === "empty"
+                ? "border-[#BE123C] bg-[#BE123C] text-white"
+                : "border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C] hover:bg-[#FFE4E6]"
+            )}
+          >
+            Stok Kosong ({formatNumber(stockCounts.empty)})
+          </button>
         </div>
       </div>
 
