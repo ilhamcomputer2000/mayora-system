@@ -370,6 +370,48 @@ export type Database = {
           },
         ];
       };
+      sales_limits: {
+        Row: {
+          sales_user_id: string;
+          limit_amount: number;
+          notes: string | null;
+          updated_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          sales_user_id: string;
+          limit_amount?: number;
+          notes?: string | null;
+          updated_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          sales_user_id?: string;
+          limit_amount?: number;
+          notes?: string | null;
+          updated_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "sales_limits_sales_user_id_fkey";
+            columns: ["sales_user_id"];
+            isOneToOne: true;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "sales_limits_updated_by_fkey";
+            columns: ["updated_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -438,6 +480,7 @@ export type TransactionItem = Database["public"]["Tables"]["transaction_items"][
 export type AuditLog = Database["public"]["Tables"]["audit_logs"]["Row"];
 export type ChatMessage = Database["public"]["Tables"]["chat_messages"]["Row"];
 export type ChatMessageRead = Database["public"]["Tables"]["chat_message_reads"]["Row"];
+export type SalesLimit = Database["public"]["Tables"]["sales_limits"]["Row"];
 
 export type TransactionWithItems = Transaction & {
   transaction_items: TransactionItem[];

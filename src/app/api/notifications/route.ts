@@ -194,6 +194,42 @@ function formatAuditNotification(
         accent: "sales",
       };
     }
+    case "UPDATE_SALES_LIMIT": {
+      const salesName = pickString(after, "full_name") ?? "Sales";
+      const amt = typeof after?.limit_amount === "number" ? after.limit_amount : 0;
+      const amtText = new Intl.NumberFormat("id-ID", {
+        style: "currency",
+        currency: "IDR",
+        maximumFractionDigits: 0,
+      }).format(amt);
+      return {
+        id: `audit-${row.id}`,
+        category: "akun",
+        title: "Limit Penjualan Diperbarui",
+        description: `${actorName} mengatur limit ${salesName} menjadi ${amtText}.`,
+        href: "/admin/limit-sales",
+        created_at: row.created_at,
+        accent: "info",
+      };
+    }
+    case "BULK_UPDATE_SALES_LIMIT": {
+      const countVal = typeof after?.updated_count === "number" ? after.updated_count : 0;
+      const amt = typeof after?.limit_amount === "number" ? after.limit_amount : 0;
+      const amtText = new Intl.NumberFormat("id-ID", {
+        style: "currency",
+        currency: "IDR",
+        maximumFractionDigits: 0,
+      }).format(amt);
+      return {
+        id: `audit-${row.id}`,
+        category: "akun",
+        title: "Limit Penjualan Massal Diperbarui",
+        description: `${actorName} mengatur limit ${countVal} akun Sales menjadi ${amtText}.`,
+        href: "/admin/limit-sales",
+        created_at: row.created_at,
+        accent: "info",
+      };
+    }
     case "IMPORT_PRODUCTS": {
       const createdVal = after?.created;
       const createdNum = typeof createdVal === "number" ? createdVal : 0;

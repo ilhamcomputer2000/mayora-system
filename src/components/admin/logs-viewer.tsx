@@ -226,6 +226,20 @@ function getActionMeta(
         badgeVariant: "sales",
         description: `${actorName} mengimpor ${pickNum(after, "created") ?? 0} akun (${pickStr(after, "file_name") ?? "Excel"})`,
       };
+    case "UPDATE_SALES_LIMIT":
+      return {
+        category: "activity",
+        label: "Atur Limit Sales",
+        badgeVariant: "neutral",
+        description: `${actorName} mengatur limit ${pickStr(after, "full_name") ?? "Sales"} menjadi Rp ${formatNumber(pickNum(after, "limit_amount") ?? 0)}`,
+      };
+    case "BULK_UPDATE_SALES_LIMIT":
+      return {
+        category: "activity",
+        label: "Atur Limit Massal",
+        badgeVariant: "neutral",
+        description: `${actorName} mengatur limit ${pickNum(after, "updated_count") ?? 0} akun Sales menjadi Rp ${formatNumber(pickNum(after, "limit_amount") ?? 0)}`,
+      };
     default:
       return {
         category: "activity",

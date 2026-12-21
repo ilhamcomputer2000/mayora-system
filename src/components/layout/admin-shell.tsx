@@ -12,6 +12,7 @@ import {
   Package,
   ScrollText,
   Users,
+  Wallet,
 } from "lucide-react";
 import {
   MessengerProvider,
@@ -32,6 +33,7 @@ const NAV_ITEMS = [
   { href: "/admin", label: "Transaksi Live", icon: Activity, exact: true },
   { href: "/admin/produk", label: "Master Produk", icon: Package, exact: false },
   { href: "/admin/users", label: "Akun Sales", icon: Users, exact: false },
+  { href: "/admin/limit-sales", label: "Limit Sales", icon: Wallet, exact: false },
   { href: "/admin/chat", label: "Chat & Telepon", icon: MessageSquare, exact: false },
   { href: "/admin/logs", label: "Logs", icon: ScrollText, exact: false },
 ];

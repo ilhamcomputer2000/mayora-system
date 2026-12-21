@@ -1,5 +1,9 @@
 import { OrderForm } from "@/components/sales/order-form";
 import { requireActiveUser } from "@/lib/auth";
+import {
+  isMissingSalesLimitsTableError,
+  type SalesLimitSummary,
+} from "@/lib/sales-limits";
 import { isStorageConfigured } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 
@@ -9,11 +13,28 @@ export default async function SalesInputPage() {
   const auth = await requireActiveUser();
   const supabase = await createClient();
 
-  const { data: products, error } = await supabase
-    .from("products")
-    .select("*")
-    .eq("is_active", true)
-    .order("nama_produk", { ascending: true });
+  const [{ data: products, error }, { data: limitData, error: limitErr }] =
+    await Promise.all([
+      supabase
+        .from("products")
+        .select("*")
+        .eq("is_active", true)
+        .order("nama_produk", { ascending: true }),
+      supabase
+        .from("sales_limits")
+        .select("limit_amount, notes, updated_at")
+        .eq("sales_user_id", auth.profile.id)
+        .maybeSingle(),
+    ]);
+
+  const initialSalesLimit: SalesLimitSummary | null =
+    !limitErr && !isMissingSalesLimitsTableError(limitErr) && limitData
+      ? {
+          limit_amount: Number(limitData.limit_amount ?? 0),
+          notes: limitData.notes ?? null,
+          updated_at: limitData.updated_at ?? null,
+        }
+      : null;
 
   let salesOptions: { id: string; full_name: string }[] = [];
   if (auth.profile.role === "admin") {
@@ -37,6 +58,7 @@ export default async function SalesInputPage() {
         initialProducts={products ?? []}
         salesOptions={salesOptions}
         storageEnabled={isStorageConfigured()}
+        initialSalesLimit={initialSalesLimit}
       />
     </div>
   );

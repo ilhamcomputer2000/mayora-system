@@ -18,10 +18,15 @@ import {
   Search,
   Send,
   Trash2,
+  Wallet,
   X,
 } from "lucide-react";
 import { useMessenger } from "@/components/chat/messenger-provider";
 import { recordActivityEvent } from "@/lib/activity-logger";
+import {
+  isMissingSalesLimitsTableError,
+  type SalesLimitSummary,
+} from "@/lib/sales-limits";
 import { createClient } from "@/lib/supabase/client";
 import { usePageVisible } from "@/lib/use-page-visible";
 import { compressImageForUpload, formatFileSize } from "@/lib/image-compress";
@@ -58,6 +63,7 @@ interface OrderFormProps {
   initialProducts: Product[];
   salesOptions?: Pick<Profile, "id" | "full_name">[];
   storageEnabled: boolean;
+  initialSalesLimit?: SalesLimitSummary | null;
 }
 
 interface LastSubmittedReport {
@@ -83,6 +89,7 @@ export function OrderForm({
   initialProducts,
   salesOptions = [],
   storageEnabled,
+  initialSalesLimit = null,
 }: OrderFormProps) {
   const isAdmin = profile.role === "admin";
   const isPageVisible = usePageVisible();
@@ -91,6 +98,9 @@ export function OrderForm({
   const minSalesDate = useMemo(() => addDaysWIB(todayWib, -7), [todayWib]);
   const maxSalesDate = useMemo(() => addDaysWIB(todayWib, 1), [todayWib]);
   const [products, setProducts] = useState<Product[]>(initialProducts);
+  const [salesLimit, setSalesLimit] = useState<SalesLimitSummary | null>(
+    initialSalesLimit
+  );
   const [mode, setMode] = useState<TransactionType>("penjualan");
   const [trxDate, setTrxDate] = useState<string>(todayWib);
   const [selectedSalesId, setSelectedSalesId] = useState<string>(profile.id);
@@ -155,6 +165,74 @@ export function OrderForm({
       supabase.removeChannel(channel);
     };
   }, [isPageVisible]);
+
+  // Sinkronisasi Realtime limit penjualan untuk akun Sales terpilih
+  const targetSalesId = isAdmin ? selectedSalesId : profile.id;
+  useEffect(() => {
+    if (!targetSalesId) return;
+    let active = true;
+    const supabase = createClient();
+
+    async function fetchTargetLimit() {
+      const { data, error } = await supabase
+        .from("sales_limits")
+        .select("limit_amount, notes, updated_at")
+        .eq("sales_user_id", targetSalesId)
+        .maybeSingle();
+      if (!active) return;
+      if (error || isMissingSalesLimitsTableError(error)) {
+        if (isMissingSalesLimitsTableError(error)) {
+          setSalesLimit(null);
+        }
+        return;
+      }
+      setSalesLimit(
+        data
+          ? {
+              limit_amount: Number(data.limit_amount ?? 0),
+              notes: data.notes ?? null,
+              updated_at: data.updated_at ?? null,
+            }
+          : null
+      );
+    }
+
+    const initTimer =
+      isAdmin && targetSalesId !== profile.id
+        ? setTimeout(() => {
+            void fetchTargetLimit();
+          }, 0)
+        : null;
+
+    if (!isPageVisible) {
+      return () => {
+        active = false;
+        if (initTimer) clearTimeout(initTimer);
+      };
+    }
+
+    const channel = supabase
+      .channel(`sales-limit-live-${targetSalesId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "sales_limits",
+          filter: `sales_user_id=eq.${targetSalesId}`,
+        },
+        () => {
+          void fetchTargetLimit();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      if (initTimer) clearTimeout(initTimer);
+      void supabase.removeChannel(channel);
+    };
+  }, [isAdmin, isPageVisible, profile.id, targetSalesId]);
 
   // Bersihkan object URL preview saat unmount atau diganti
   useEffect(() => {
@@ -814,6 +892,126 @@ export function OrderForm({
           </div>
         </div>
       </section>
+
+      {/* Kartu Limit Penjualan Sales (tampil khusus pada tab Permintaan Barang) */}
+      {!isSalesMode && (() => {
+        const limitAmount = Number(salesLimit?.limit_amount ?? 0);
+        const hasLimit = limitAmount > 0;
+        const remainingLimit = limitAmount - totalHarga;
+        const isOverLimit = hasLimit && totalHarga > limitAmount;
+        const isNearLimit = hasLimit && !isOverLimit && totalHarga >= limitAmount * 0.8;
+        const usagePct = hasLimit
+          ? Math.min(100, Math.round((totalHarga / limitAmount) * 100))
+          : 0;
+
+        return (
+          <section
+            aria-label="Limit penjualan akun Sales"
+            className={cn(
+              "rounded-lg border px-3.5 py-3 text-xs",
+              isOverLimit
+                ? "border-[#FECDD3] bg-[#FFF1F2]"
+                : isNearLimit
+                  ? "border-[#FDE68A] bg-[#FFFBEB]"
+                  : "border-[#E2E8F0] bg-white"
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div
+                  className={cn(
+                    "flex h-8 w-8 shrink-0 items-center justify-center rounded-md border",
+                    isOverLimit
+                      ? "border-[#FECDD3] bg-white text-[#BE123C]"
+                      : "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]"
+                  )}
+                >
+                  <Wallet className="h-4 w-4" strokeWidth={1.75} />
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-[#475569]">
+                    {isAdmin && targetSalesId !== profile.id
+                      ? "Limit Penjualan Sales Terpilih"
+                      : "Limit Penjualan Anda"}
+                  </p>
+                  <p
+                    className={cn(
+                      "font-mono text-base font-bold leading-tight tabular-nums",
+                      !hasLimit
+                        ? "text-[#475569]"
+                        : isOverLimit
+                          ? "text-[#BE123C]"
+                          : "text-[#0F766E]"
+                    )}
+                  >
+                    {hasLimit ? formatRupiah(limitAmount) : "Belum diatur Admin"}
+                  </p>
+                </div>
+              </div>
+
+              {hasLimit && (
+                <div className="text-right">
+                  <p className="text-[11px] text-[#475569]">
+                    {isOverLimit ? "Melebihi limit" : "Sisa limit"}
+                  </p>
+                  <p
+                    className={cn(
+                      "font-mono text-sm font-bold tabular-nums",
+                      isOverLimit
+                        ? "text-[#BE123C]"
+                        : isNearLimit
+                          ? "text-[#B45309]"
+                          : "text-[#15803D]"
+                    )}
+                  >
+                    {isOverLimit
+                      ? formatRupiah(Math.abs(remainingLimit))
+                      : formatRupiah(remainingLimit)}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {hasLimit && (
+              <div className="mt-2.5 space-y-1">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+                  <div
+                    className={cn(
+                      "h-full rounded-full transition-all",
+                      isOverLimit
+                        ? "bg-[#BE123C]"
+                        : isNearLimit
+                          ? "bg-[#B45309]"
+                          : "bg-[#0F766E]"
+                    )}
+                    style={{ width: `${usagePct}%` }}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[#475569] tabular-nums">
+                  <span>
+                    Total Permintaan:{" "}
+                    <strong className="font-mono text-[#0F172A]">
+                      {formatRupiah(totalHarga)}
+                    </strong>{" "}
+                    ({usagePct}%)
+                  </span>
+                  {isOverLimit && (
+                    <span className="font-semibold text-[#BE123C]">
+                      Total melebihi limit penjualan Anda
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {salesLimit?.notes && (
+              <p className="mt-2 border-t border-[#E2E8F0] pt-2 text-[11px] text-[#475569]">
+                Catatan Admin: {salesLimit.notes}
+              </p>
+            )}
+          </section>
+        );
+      })()}
 
       {/* Panel Ringkasan + Submit + Search Sticky */}
       <div className="sticky top-14 z-20 -mx-3 space-y-2.5 border-b border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 sm:mx-0 sm:rounded-lg sm:border sm:bg-white sm:px-3.5 sm:py-3">
