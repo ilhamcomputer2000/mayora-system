@@ -17,8 +17,13 @@ import {
   Lock,
   MessageCircle,
   MessageSquare,
+  Wallet,
 } from "lucide-react";
 import { useMessenger } from "@/components/chat/messenger-provider";
+import {
+  isMissingSalesLimitsTableError,
+  type SalesLimitSummary,
+} from "@/lib/sales-limits";
 import { createClient } from "@/lib/supabase/client";
 import { usePageVisible } from "@/lib/use-page-visible";
 import {
@@ -59,11 +64,13 @@ export function SalesHistoryList({
   fulfillmentMap = {},
   currentStockMap = {},
   productPriceMap = {},
+  initialSalesLimit = null,
 }: {
   transactions: TransactionWithItems[];
   fulfillmentMap?: Record<string, RequestFulfillmentInfo>;
   currentStockMap?: Record<string, number>;
   productPriceMap?: Record<string, number>;
+  initialSalesLimit?: SalesLimitSummary | null;
 }) {
   const router = useRouter();
   const { currentUser, contacts: chatContacts } = useMessenger();
@@ -72,17 +79,43 @@ export function SalesHistoryList({
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [realtimeLive, setRealtimeLive] = useState(false);
   const [period, setPeriod] = useState<PeriodFilter>("all");
+  const [salesLimit, setSalesLimit] = useState<SalesLimitSummary | null>(
+    initialSalesLimit
+  );
 
-  // Sinkronisasi Realtime: otomatis segar saat Admin edit/hapus/selesaikan permintaan atau update stok/harga (auto-pause saat tab tersembunyi)
+  // Sinkronisasi Realtime: otomatis segar saat Admin edit/hapus/selesaikan permintaan, update stok/harga, atau ubah limit sales (auto-pause saat tab tersembunyi)
   useEffect(() => {
     if (!isPageVisible) return;
 
+    let active = true;
     const supabase = createClient();
     const scheduleRefresh = () => {
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
       refreshTimerRef.current = setTimeout(() => {
         router.refresh();
       }, 300);
+    };
+
+    const refreshSalesLimit = async () => {
+      const { data, error } = await supabase
+        .from("sales_limits")
+        .select("limit_amount, notes, updated_at")
+        .eq("sales_user_id", currentUser.id)
+        .maybeSingle();
+      if (!active) return;
+      if (error) {
+        if (isMissingSalesLimitsTableError(error)) setSalesLimit(null);
+        return;
+      }
+      setSalesLimit(
+        data
+          ? {
+              limit_amount: Number(data.limit_amount ?? 0),
+              notes: data.notes ?? null,
+              updated_at: data.updated_at ?? null,
+            }
+          : null
+      );
     };
 
     const channelName = `sales-history-live-${instanceId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
@@ -103,15 +136,28 @@ export function SalesHistoryList({
         { event: "*", schema: "public", table: "products" },
         scheduleRefresh
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "sales_limits",
+          filter: `sales_user_id=eq.${currentUser.id}`,
+        },
+        () => {
+          void refreshSalesLimit();
+        }
+      )
       .subscribe((status) => {
         setRealtimeLive(status === "SUBSCRIBED");
       });
 
     return () => {
+      active = false;
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
       void supabase.removeChannel(channel);
     };
-  }, [instanceId, router, isPageVisible]);
+  }, [currentUser.id, instanceId, router, isPageVisible]);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [expandedId, setExpandedId] = useState<string | null>(
     transactions[0]?.id ?? null
@@ -423,19 +469,51 @@ export function SalesHistoryList({
             ? `Tahun Ini (${currentYear})`
             : "Seluruh Waktu";
 
+  const limitAmount = Number(salesLimit?.limit_amount ?? 0);
+  const hasLimit = limitAmount > 0;
+  const remainingLimit = limitAmount - summary.requestNominal;
+  const isOverLimit = hasLimit && summary.requestNominal > limitAmount;
+  const isNearLimit =
+    hasLimit && !isOverLimit && summary.requestNominal >= limitAmount * 0.8;
+  const limitUsagePct = hasLimit
+    ? Math.min(100, Math.round((summary.requestNominal / limitAmount) * 100))
+    : 0;
+
   if (transactions.length === 0) {
     return (
-      <div className="rounded-lg border border-[#E2E8F0] bg-white px-4 py-12 text-center">
-        <FileText
-          className="mx-auto h-8 w-8 text-[#94A3B8]"
-          strokeWidth={1.5}
-        />
-        <p className="mt-2 text-sm font-medium text-[#0F172A]">
-          Belum ada laporan terkirim
-        </p>
-        <p className="mt-1 text-xs text-[#475569]">
-          Laporan penjualan dan permintaan barang yang Anda kirim akan muncul di sini.
-        </p>
+      <div className="space-y-3">
+        <div className="rounded-lg border border-[#E2E8F0] bg-white p-3.5">
+          <p className="flex items-center gap-1.5 text-xs font-medium text-[#475569]">
+            <Wallet className="h-3.5 w-3.5 text-[#0F766E]" strokeWidth={1.75} />
+            Limit Penjualan Anda
+          </p>
+          <p
+            className={cn(
+              "mt-1 font-mono text-xl font-bold tabular-nums",
+              hasLimit ? "text-[#0F766E]" : "text-[#475569]"
+            )}
+          >
+            {hasLimit ? formatRupiah(limitAmount) : "Belum diatur Admin"}
+          </p>
+          {salesLimit?.notes && (
+            <p className="mt-1 text-[11px] text-[#64748B]">
+              Catatan: {salesLimit.notes}
+            </p>
+          )}
+        </div>
+
+        <div className="rounded-lg border border-[#E2E8F0] bg-white px-4 py-12 text-center">
+          <FileText
+            className="mx-auto h-8 w-8 text-[#94A3B8]"
+            strokeWidth={1.5}
+          />
+          <p className="mt-2 text-sm font-medium text-[#0F172A]">
+            Belum ada laporan terkirim
+          </p>
+          <p className="mt-1 text-xs text-[#475569]">
+            Laporan penjualan dan permintaan barang yang Anda kirim akan muncul di sini.
+          </p>
+        </div>
       </div>
     );
   }
@@ -526,8 +604,8 @@ export function SalesHistoryList({
         </div>
       </section>
 
-      {/* Ringkasan Total Harga Periode */}
-      <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+      {/* Ringkasan Total Harga Periode + Limit Penjualan */}
+      <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
         <div className="rounded-lg border border-[#99F6E4] bg-[#F0FDFA]/60 p-3.5">
           <p className="text-xs font-medium text-[#0F766E]">
             Total Penjualan ({PERIOD_TABS.find((t) => t.key === period)?.label})
@@ -553,6 +631,85 @@ export function SalesHistoryList({
             {formatNumber(summary.requestCount)} permintaan ·{" "}
             {formatNumber(summary.requestQty)} QTY
           </p>
+        </div>
+        <div
+          className={cn(
+            "rounded-lg border p-3.5",
+            isOverLimit
+              ? "border-[#FECDD3] bg-[#FFF1F2]/60"
+              : isNearLimit
+                ? "border-[#FDE68A] bg-[#FFFBEB]/60"
+                : "border-[#E2E8F0] bg-white"
+          )}
+        >
+          <p
+            className={cn(
+              "flex items-center gap-1.5 text-xs font-medium",
+              isOverLimit
+                ? "text-[#BE123C]"
+                : isNearLimit
+                  ? "text-[#B45309]"
+                  : "text-[#475569]"
+            )}
+          >
+            <Wallet className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            Limit Penjualan
+          </p>
+          <p
+            className={cn(
+              "mt-1 font-mono text-xl font-bold tabular-nums",
+              !hasLimit
+                ? "text-[#475569]"
+                : isOverLimit
+                  ? "text-[#BE123C]"
+                  : "text-[#0F766E]"
+            )}
+          >
+            {hasLimit ? formatRupiah(limitAmount) : "Belum diatur"}
+          </p>
+          {hasLimit ? (
+            <div className="mt-1.5 space-y-1">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+                <div
+                  className={cn(
+                    "h-full rounded-full transition-all",
+                    isOverLimit
+                      ? "bg-[#BE123C]"
+                      : isNearLimit
+                        ? "bg-[#B45309]"
+                        : "bg-[#0F766E]"
+                  )}
+                  style={{ width: `${limitUsagePct}%` }}
+                />
+              </div>
+              <p
+                className={cn(
+                  "text-[11px] font-medium tabular-nums",
+                  isOverLimit
+                    ? "text-[#BE123C]"
+                    : isNearLimit
+                      ? "text-[#B45309]"
+                      : "text-[#15803D]"
+                )}
+              >
+                {isOverLimit
+                  ? `Melebihi ${formatRupiah(Math.abs(remainingLimit))}`
+                  : `Sisa ${formatRupiah(remainingLimit)}`}
+                <span className="ml-1 font-normal text-[#64748B]">
+                  ({limitUsagePct}%)
+                </span>
+              </p>
+            </div>
+          ) : (
+            <p className="mt-0.5 text-[11px] text-[#64748B]">
+              Belum diatur oleh Admin
+            </p>
+          )}
+          {salesLimit?.notes && (
+            <p className="mt-1 truncate text-[10px] text-[#64748B]" title={salesLimit.notes}>
+              {salesLimit.notes}
+            </p>
+          )}
         </div>
       </section>
 

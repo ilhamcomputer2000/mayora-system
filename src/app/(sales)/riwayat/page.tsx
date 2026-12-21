@@ -2,6 +2,10 @@ import { Info } from "lucide-react";
 import { SalesHistoryList } from "@/components/sales/sales-history-list";
 import { requireActiveUser } from "@/lib/auth";
 import { getRequestFulfillmentMap } from "@/lib/request-status";
+import {
+  isMissingSalesLimitsTableError,
+  type SalesLimitSummary,
+} from "@/lib/sales-limits";
 import { createClient } from "@/lib/supabase/server";
 import type { TransactionWithItems } from "@/types/database";
 
@@ -11,15 +15,32 @@ export default async function SalesHistoryPage() {
   const auth = await requireActiveUser();
   const supabase = await createClient();
 
-  const { data, error } = await supabase
-    .from("transactions")
-    .select(
-      "id, type, sales_user_id, sales_name_snapshot, trx_date, notes, attachment_key, created_at, updated_at, transaction_items(id, transaction_id, product_id, sku_lama_snapshot, sku_baru_snapshot, nama_produk_snapshot, qty)"
-    )
-    .eq("sales_user_id", auth.userId)
-    .order("trx_date", { ascending: false })
-    .order("created_at", { ascending: false })
-    .limit(1000);
+  const [{ data, error }, { data: limitData, error: limitErr }] =
+    await Promise.all([
+      supabase
+        .from("transactions")
+        .select(
+          "id, type, sales_user_id, sales_name_snapshot, trx_date, notes, attachment_key, created_at, updated_at, transaction_items(id, transaction_id, product_id, sku_lama_snapshot, sku_baru_snapshot, nama_produk_snapshot, qty)"
+        )
+        .eq("sales_user_id", auth.userId)
+        .order("trx_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(1000),
+      supabase
+        .from("sales_limits")
+        .select("limit_amount, notes, updated_at")
+        .eq("sales_user_id", auth.userId)
+        .maybeSingle(),
+    ]);
+
+  const initialSalesLimit: SalesLimitSummary | null =
+    !limitErr && !isMissingSalesLimitsTableError(limitErr) && limitData
+      ? {
+          limit_amount: Number(limitData.limit_amount ?? 0),
+          notes: limitData.notes ?? null,
+          updated_at: limitData.updated_at ?? null,
+        }
+      : null;
 
   const transactions = (data ?? []) as TransactionWithItems[];
   const requestTrxs = transactions.filter((t) => t.type === "permintaan_barang");
@@ -74,6 +95,7 @@ export default async function SalesHistoryPage() {
         fulfillmentMap={fulfillmentMap}
         currentStockMap={currentStockMap}
         productPriceMap={productPriceMap}
+        initialSalesLimit={initialSalesLimit}
       />
     </div>
   );
