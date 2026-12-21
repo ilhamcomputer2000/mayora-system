@@ -71,8 +71,6 @@ interface ProductFormState {
   satuan_default: string;
   harga: string;
   stok: string;
-  area_cover: string;
-  nama_tl: string;
   is_active: boolean;
   source_row_note: string;
   image_key: string | null;
@@ -88,8 +86,6 @@ const EMPTY_FORM: ProductFormState = {
   satuan_default: "",
   harga: "0",
   stok: "0",
-  area_cover: "",
-  nama_tl: "",
   is_active: true,
   source_row_note: "",
   image_key: null,
@@ -181,17 +177,6 @@ export function ProductManager({
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b, "id"));
   }, [products]);
 
-  const areaCoverOptions = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const p of products) {
-      const clean = p.area_cover?.trim();
-      if (!clean) continue;
-      const key = clean.toLowerCase();
-      if (!map.has(key)) map.set(key, clean);
-    }
-    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, "id"));
-  }, [products]);
-
   const statusFilteredProducts = useMemo(() => {
     return products.filter((p) => {
       const isDup =
@@ -227,7 +212,7 @@ export function ProductManager({
       if (!needle) return true;
 
       const haystack = normalizeSearch(
-        `${p.sku_lama ?? ""} ${p.sku_baru} ${p.nama_produk} ${p.kategori ?? ""} ${p.area_cover ?? ""} ${p.nama_tl ?? ""}`
+        `${p.sku_lama ?? ""} ${p.sku_baru} ${p.nama_produk} ${p.kategori ?? ""}`
       );
       return haystack.includes(needle);
     });
@@ -348,8 +333,6 @@ export function ProductManager({
       satuan_default: product.satuan_default ?? "",
       harga: String(Math.round(Number(product.harga ?? 0))),
       stok: String(Number(product.stok ?? 0)),
-      area_cover: product.area_cover ?? "",
-      nama_tl: product.nama_tl ?? "",
       is_active: product.is_active,
       source_row_note: product.source_row_note ?? "",
       image_key: product.image_key,
@@ -491,8 +474,6 @@ export function ProductManager({
         satuan_default: form.satuan_default.trim() || null,
         harga: Math.round(parsedHarga * 100) / 100,
         stok: parsedStok,
-        area_cover: form.area_cover.trim() || null,
-        nama_tl: form.nama_tl.trim() || null,
         is_active: form.is_active,
         source_row_note: form.source_row_note.trim() || null,
         image_key: form.image_key,
@@ -942,7 +923,7 @@ export function ProductManager({
                 setPage(1);
                 clearSelection();
               }}
-              placeholder="Cari SKU, nama, kategori, area cover, atau TL..."
+              placeholder="Cari SKU, nama, atau kategori..."
               className="h-10 pl-9"
             />
           </div>
@@ -1101,8 +1082,6 @@ export function ProductManager({
                 <th className="px-3 py-3 whitespace-nowrap">Kategori</th>
                 <th className="px-3 py-3 text-right whitespace-nowrap">Harga</th>
                 <th className="px-3 py-3 text-right whitespace-nowrap">Stok</th>
-                <th className="px-3 py-3 whitespace-nowrap">Area Cover</th>
-                <th className="px-3 py-3 whitespace-nowrap">Nama TL</th>
                 <th className="px-3 py-3 whitespace-nowrap">Status</th>
                 <th className="px-3 py-3 text-right whitespace-nowrap">Aksi</th>
               </tr>
@@ -1110,7 +1089,7 @@ export function ProductManager({
             <tbody className="divide-y divide-[#E2E8F0]">
               {paginatedProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="px-4 py-10 text-center text-sm text-[#475569]">
+                  <td colSpan={10} className="px-4 py-10 text-center text-sm text-[#475569]">
                     Tidak ada produk yang cocok dengan filter saat ini.
                   </td>
                 </tr>
@@ -1205,12 +1184,6 @@ export function ProductManager({
                         >
                           {formatNumber(Number(product.stok ?? 0))}
                         </span>
-                      </td>
-                      <td className="px-3 py-2.5 text-xs text-[#475569] whitespace-nowrap">
-                        {product.area_cover ?? "-"}
-                      </td>
-                      <td className="px-3 py-2.5 text-xs text-[#475569] whitespace-nowrap">
-                        {product.nama_tl ?? "-"}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         <Badge variant={product.is_active ? "success" : "neutral"}>
@@ -1471,39 +1444,6 @@ export function ProductManager({
                   }
                   placeholder="cth: 50"
                   className="h-10 font-mono tabular-nums"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[#475569]">
-                  Area Cover
-                </label>
-                <SearchableCombobox
-                  value={form.area_cover}
-                  onChange={(nextValue) =>
-                    setForm((f) => ({ ...f, area_cover: nextValue }))
-                  }
-                  options={areaCoverOptions}
-                  placeholder="Pilih atau cari area cover..."
-                  searchPlaceholder="Cari atau ketik area baru..."
-                  allowCreate
-                  createLabelPrefix="Gunakan area baru"
-                  emptyLabel="Area tidak ditemukan"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[#475569]">
-                  Nama TL
-                </label>
-                <Input
-                  value={form.nama_tl}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, nama_tl: e.target.value }))
-                  }
-                  placeholder="cth: Nama Team Leader"
-                  className="h-10"
                 />
               </div>
             </div>

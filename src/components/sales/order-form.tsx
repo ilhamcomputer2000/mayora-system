@@ -283,7 +283,7 @@ export function OrderForm({
       if (!needle) return true;
 
       const haystack = normalizeSearch(
-        `${p.sku_lama ?? ""} ${p.sku_baru} ${p.nama_produk} ${p.area_cover ?? ""} ${p.nama_tl ?? ""}`
+        `${p.sku_lama ?? ""} ${p.sku_baru} ${p.nama_produk}`
       );
       return haystack.includes(needle);
     });
@@ -1320,16 +1320,6 @@ export function OrderForm({
                             )}
                           >
                             Stok: {formatNumber(Number(product.stok ?? 0))}
-                          </span>
-                        )}
-                        {product.area_cover && (
-                          <span className="font-sans text-[#475569]">
-                            · {product.area_cover}
-                          </span>
-                        )}
-                        {product.nama_tl && (
-                          <span className="font-sans text-[#64748B]">
-                            · TL: {product.nama_tl}
                           </span>
                         )}
                       </div>

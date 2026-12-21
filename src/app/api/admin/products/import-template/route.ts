@@ -21,8 +21,6 @@ export async function GET() {
     { header: "satuan_default", key: "satuan_default", width: 16 },
     { header: "harga", key: "harga", width: 14 },
     { header: "stok", key: "stok", width: 10 },
-    { header: "area_cover", key: "area_cover", width: 22 },
-    { header: "nama_tl", key: "nama_tl", width: 22 },
     { header: "is_active", key: "is_active", width: 13 },
     { header: "source_row_note", key: "source_row_note", width: 26 },
   ];
@@ -46,8 +44,6 @@ export async function GET() {
     satuan_default: "12RCG",
     harga: 25000,
     stok: 50,
-    area_cover: "Jakarta Barat",
-    nama_tl: "Budi Santoso",
     is_active: "aktif",
     source_row_note: "",
   });
@@ -59,8 +55,6 @@ export async function GET() {
     satuan_default: "BOX",
     harga: 18500,
     stok: 100,
-    area_cover: "Tangerang",
-    nama_tl: "Siti Aminah",
     is_active: "aktif",
     source_row_note: "",
   });
@@ -151,16 +145,6 @@ export async function GET() {
       kolom: "stok",
       wajib: "Tidak",
       keterangan: "Jumlah stok awal (bilangan bulat >= 0). Kosong = 0.",
-    },
-    {
-      kolom: "area_cover",
-      wajib: "Tidak",
-      keterangan: "Area distribusi / cover produk (cth: Jakarta Barat).",
-    },
-    {
-      kolom: "nama_tl",
-      wajib: "Tidak",
-      keterangan: "Nama Team Leader penanggung jawab produk.",
     },
     {
       kolom: "is_active",

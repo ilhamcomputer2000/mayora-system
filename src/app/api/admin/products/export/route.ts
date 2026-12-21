@@ -54,7 +54,7 @@ export async function GET(request: Request) {
     if (!queryText) return true;
 
     const haystack = normalizeSearch(
-      `${p.sku_lama ?? ""} ${p.sku_baru} ${p.nama_produk} ${p.kategori ?? ""} ${p.area_cover ?? ""} ${p.nama_tl ?? ""}`
+      `${p.sku_lama ?? ""} ${p.sku_baru} ${p.nama_produk} ${p.kategori ?? ""}`
     );
     return haystack.includes(queryText);
   });
@@ -72,8 +72,6 @@ export async function GET(request: Request) {
     { header: "Satuan Default", key: "satuan_default", width: 15 },
     { header: "Harga (Rp)", key: "harga", width: 16 },
     { header: "Stok", key: "stok", width: 10 },
-    { header: "Area Cover", key: "area_cover", width: 22 },
-    { header: "Nama TL", key: "nama_tl", width: 22 },
     { header: "Status", key: "status", width: 12 },
     { header: "Catatan Review / Duplikat", key: "note", width: 28 },
     { header: "Foto", key: "foto", width: 10 },
@@ -100,8 +98,6 @@ export async function GET(request: Request) {
       satuan_default: p.satuan_default ?? "",
       harga: Number(p.harga ?? 0),
       stok: Number(p.stok ?? 0),
-      area_cover: p.area_cover ?? "",
-      nama_tl: p.nama_tl ?? "",
       status: p.is_active ? "Aktif" : "Nonaktif",
       note: p.source_row_note ?? (isDupSku ? "Kode SKU ganda" : ""),
       foto: p.image_key || p.image_url ? "Ada" : "Belum",
@@ -131,7 +127,7 @@ export async function GET(request: Request) {
   sheet.views = [{ state: "frozen", ySplit: 1 }];
   sheet.autoFilter = {
     from: { row: 1, column: 1 },
-    to: { row: 1, column: 13 },
+    to: { row: 1, column: 11 },
   };
 
   const buffer = await workbook.xlsx.writeBuffer();
