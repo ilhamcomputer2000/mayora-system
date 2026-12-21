@@ -316,6 +316,30 @@ export function ChatWorkspace() {
   const msgSearchInputRef = useRef<HTMLInputElement | null>(null);
   const msgNodeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
+  const adjustTextareaHeight = useCallback(() => {
+    const el = textareaRef.current;
+    if (!el || el.offsetParent === null) return;
+    const MIN_HEIGHT = 44;
+    const MAX_HEIGHT = 200;
+    const borderHeight = Math.max(0, el.offsetHeight - el.clientHeight);
+    el.style.height = "auto";
+    const fullHeight = el.scrollHeight + borderHeight;
+    const nextHeight = Math.min(Math.max(MIN_HEIGHT, fullHeight), MAX_HEIGHT);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = fullHeight > MAX_HEIGHT ? "auto" : "hidden";
+  }, []);
+
+  // Auto-lebar ke atas saat mengetik pesan panjang & kembali normal saat dihapus/dikirim
+  useEffect(() => {
+    adjustTextareaHeight();
+  }, [draft, selectedRoom, mobileShowThread, adjustTextareaHeight]);
+
+  useEffect(() => {
+    const handleResize = () => adjustTextareaHeight();
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [adjustTextareaHeight]);
+
   const contactMap = useMemo(() => {
     const map = new Map<string, ChatContact>();
     map.set(currentUser.id, {
@@ -2019,7 +2043,7 @@ export function ChatWorkspace() {
                       ? "Tulis pesan ke grup..."
                       : `Tulis pesan ke ${selectedRoom.peer.full_name}...`
                 }
-                className="max-h-28 min-h-11 flex-1 resize-none rounded-md border border-[#CBD5E1] bg-white px-3 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 disabled:bg-[#F1F5F9]"
+                className="max-h-[200px] min-h-11 flex-1 resize-none overflow-hidden rounded-md border border-[#CBD5E1] bg-white px-3 py-2.5 text-sm leading-5 text-[#0F172A] break-words placeholder:text-[#94A3B8] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 disabled:bg-[#F1F5F9]"
               />
               <Button
                 type="button"
