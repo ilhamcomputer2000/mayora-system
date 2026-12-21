@@ -29,6 +29,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import { ChatEmojiButton } from "@/components/chat/chat-emoji-button";
 import {
   isMissingChatTableError,
   useMessenger,
@@ -888,6 +889,33 @@ export function ChatWorkspace() {
     if (msgSearchOpen && normalizedMsgSearch) return;
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length, selectedRoom, msgSearchOpen, normalizedMsgSearch]);
+
+  function handleInsertEmoji(emoji: string) {
+    const el = textareaRef.current;
+    if (!el) {
+      setDraft((prev) => prev + emoji);
+      return;
+    }
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? el.value.length;
+    const nextCursor = start + emoji.length;
+    setDraft((prev) => prev.slice(0, start) + emoji + prev.slice(end));
+    window.requestAnimationFrame(() => {
+      const currentEl = textareaRef.current;
+      if (!currentEl) return;
+      if (
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(pointer: fine)").matches
+      ) {
+        currentEl.focus();
+      }
+      try {
+        currentEl.setSelectionRange(nextCursor, nextCursor);
+      } catch {
+        // Abaikan jika browser tidak mendukung setSelectionRange pada state saat ini
+      }
+    });
+  }
 
   function openRoom(room: SelectedRoom) {
     setSelectedRoom(room);
@@ -2024,6 +2052,10 @@ export function ChatWorkspace() {
             )}
 
             <div className="flex items-end gap-2">
+              <ChatEmojiButton
+                disabled={schemaMissing}
+                onSelectEmoji={handleInsertEmoji}
+              />
               <textarea
                 ref={textareaRef}
                 rows={1}
