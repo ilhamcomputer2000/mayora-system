@@ -67,7 +67,7 @@ export async function updateSession(request: NextRequest) {
     }
 
     const target = request.nextUrl.clone();
-    target.pathname = profile.role === "admin" ? "/admin" : "/";
+    target.pathname = profile.role === "admin" ? "/admin/dashboard" : "/";
     target.search = "";
     return NextResponse.redirect(target);
   }

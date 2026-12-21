@@ -128,7 +128,11 @@ export function LoginForm({
         : null;
 
     if (profile.role === "admin") {
-      router.push(safeNext && safeNext.startsWith("/admin") ? safeNext : "/admin");
+      router.push(
+        safeNext && safeNext.startsWith("/admin")
+          ? safeNext
+          : "/admin/dashboard"
+      );
     } else {
       router.push(safeNext && !safeNext.startsWith("/admin") ? safeNext : "/");
     }
