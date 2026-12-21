@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { RefreshCw, WifiOff } from "lucide-react";
+import { RefreshCw, WifiOff, X } from "lucide-react";
 import { formatTimeWIB } from "@/lib/date";
 import { usePageVisible } from "@/lib/use-page-visible";
 import { cn } from "@/lib/utils";
@@ -166,7 +166,7 @@ export function SignalIndicator({ className }: { className?: string }) {
   useEffect(() => {
     if (!open) return;
 
-    function onPointerDown(e: MouseEvent) {
+    function onPointerDown(e: PointerEvent) {
       if (
         containerRef.current &&
         !containerRef.current.contains(e.target as Node)
@@ -178,10 +178,10 @@ export function SignalIndicator({ className }: { className?: string }) {
       if (e.key === "Escape") setOpen(false);
     }
 
-    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [open]);
@@ -235,33 +235,49 @@ export function SignalIndicator({ className }: { className?: string }) {
       </button>
 
       {open && (
-        <div
-          role="dialog"
-          aria-label="Detail Koneksi Jaringan"
-          className="absolute right-0 top-full z-50 mt-2 w-64 rounded-lg border border-[#E2E8F0] bg-white p-3.5 text-xs shadow-lg"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <p className="text-[11px] font-medium text-[#64748B]">
-                Kualitas Jaringan
-              </p>
-              <p className={cn("mt-0.5 text-sm font-semibold", meta.textClass)}>
-                {meta.label}
-              </p>
+        <>
+          <div
+            aria-hidden="true"
+            onClick={() => setOpen(false)}
+            className="fixed inset-0 z-40 bg-[#0F172A]/20 sm:hidden"
+          />
+          <div
+            role="dialog"
+            aria-label="Detail Koneksi Jaringan"
+            className="fixed inset-x-3 top-16 z-50 mx-auto max-w-sm rounded-lg border border-[#E2E8F0] bg-white p-3.5 text-xs shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mx-0 sm:mt-2 sm:w-64 sm:max-w-none"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-medium text-[#64748B]">
+                  Kualitas Jaringan
+                </p>
+                <p className={cn("mt-0.5 text-sm font-semibold", meta.textClass)}>
+                  {meta.label}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={cn(
+                    "rounded border px-2 py-0.5 font-mono text-xs font-semibold tabular-nums",
+                    meta.pillClass
+                  )}
+                >
+                  {quality === "offline"
+                    ? "Offline"
+                    : latencyMs !== null
+                      ? `${latencyMs} ms`
+                      : "--"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  aria-label="Tutup detail jaringan"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] sm:hidden cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+              </div>
             </div>
-            <span
-              className={cn(
-                "rounded border px-2 py-0.5 font-mono text-xs font-semibold tabular-nums",
-                meta.pillClass
-              )}
-            >
-              {quality === "offline"
-                ? "Offline"
-                : latencyMs !== null
-                  ? `${latencyMs} ms`
-                  : "--"}
-            </span>
-          </div>
 
           <p className="mt-1.5 text-[11px] text-[#475569]">{meta.description}</p>
 
@@ -304,7 +320,8 @@ export function SignalIndicator({ className }: { className?: string }) {
             />
             {isTesting ? "Mengukur..." : "Tes Ping Sekarang"}
           </button>
-        </div>
+          </div>
+        </>
       )}
     </div>
   );
