@@ -9,6 +9,8 @@ import {
   BellRing,
   Check,
   CheckCheck,
+  ChevronDown,
+  ChevronUp,
   Forward,
   Info,
   Loader2,
@@ -192,6 +194,38 @@ function isForwardedMessage(value: unknown): boolean {
   return (value as Record<string, unknown>).forwarded === true;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function renderHighlightedText(
+  text: string,
+  query: string,
+  isActiveMatch: boolean
+) {
+  const trimmed = query.trim();
+  if (!trimmed) return text;
+  const regex = new RegExp(`(${escapeRegExp(trimmed)})`, "gi");
+  const parts = text.split(regex);
+  if (parts.length <= 1) return text;
+  const lower = trimmed.toLowerCase();
+  return parts.map((part, i) =>
+    part.toLowerCase() === lower ? (
+      <mark
+        key={i}
+        className={cn(
+          "rounded-sm px-0.5 text-slate-950",
+          isActiveMatch ? "bg-amber-400" : "bg-amber-200"
+        )}
+      >
+        {part}
+      </mark>
+    ) : (
+      part
+    )
+  );
+}
+
 function isMissingReadsTableError(
   err: { code?: string; message?: string } | null
 ): boolean {
@@ -262,6 +296,9 @@ export function ChatWorkspace() {
   >({});
   const [readsSchemaMissing, setReadsSchemaMissing] = useState(false);
   const [infoMsg, setInfoMsg] = useState<ChatMessage | null>(null);
+  const [msgSearchOpen, setMsgSearchOpen] = useState(false);
+  const [msgSearchQuery, setMsgSearchQuery] = useState("");
+  const [activeMatchId, setActiveMatchId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(0);
 
   // Perbarui jam lokal tiap 30 detik agar label "X menit lalu" bergerak otomatis
@@ -276,6 +313,8 @@ export function ChatWorkspace() {
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const msgSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const msgNodeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   const contactMap = useMemo(() => {
     const map = new Map<string, ChatContact>();
@@ -298,6 +337,92 @@ export function ChatWorkspace() {
   useEffect(() => {
     messageMapRef.current = messageMap;
   }, [messageMap]);
+
+  const normalizedMsgSearch = useMemo(
+    () => normalizeSearch(msgSearchQuery),
+    [msgSearchQuery]
+  );
+
+  const searchMatches = useMemo(() => {
+    if (!msgSearchOpen || !normalizedMsgSearch) return [];
+    const matchedIds: string[] = [];
+    for (const msg of messages) {
+      if (msg.is_deleted) continue;
+      if (msg.message_type === "call") {
+        const display = getCallDisplay(
+          parseCallMeta(msg.call_meta),
+          msg.body,
+          msg.sender_id === currentUser.id
+        );
+        if (normalizeSearch(display.label).includes(normalizedMsgSearch)) {
+          matchedIds.push(msg.id);
+        }
+        continue;
+      }
+      if (normalizeSearch(msg.body).includes(normalizedMsgSearch)) {
+        matchedIds.push(msg.id);
+        continue;
+      }
+      if (selectedRoom.type === "group") {
+        const senderName = contactMap.get(msg.sender_id)?.full_name ?? "";
+        if (normalizeSearch(senderName).includes(normalizedMsgSearch)) {
+          matchedIds.push(msg.id);
+        }
+      }
+    }
+    return matchedIds;
+  }, [
+    contactMap,
+    currentUser.id,
+    messages,
+    msgSearchOpen,
+    normalizedMsgSearch,
+    selectedRoom.type,
+  ]);
+
+  const searchMatchSet = useMemo(
+    () => new Set(searchMatches),
+    [searchMatches]
+  );
+
+  const effectiveMatchIdx = useMemo(() => {
+    if (searchMatches.length === 0) return -1;
+    if (activeMatchId) {
+      const found = searchMatches.indexOf(activeMatchId);
+      if (found >= 0) return found;
+    }
+    return searchMatches.length - 1;
+  }, [searchMatches, activeMatchId]);
+
+  const activeMatchMsgId =
+    effectiveMatchIdx >= 0 ? searchMatches[effectiveMatchIdx] : null;
+
+  function openMsgSearch() {
+    setMsgSearchOpen(true);
+    window.setTimeout(() => {
+      msgSearchInputRef.current?.focus();
+    }, 0);
+  }
+
+  function closeMsgSearch() {
+    setMsgSearchOpen(false);
+    setMsgSearchQuery("");
+    setActiveMatchId(null);
+  }
+
+  function jumpToOlderMatch() {
+    if (searchMatches.length === 0) return;
+    const nextIdx =
+      effectiveMatchIdx <= 0 ? searchMatches.length - 1 : effectiveMatchIdx - 1;
+    setActiveMatchId(searchMatches[nextIdx]);
+  }
+
+  function jumpToNewerMatch() {
+    if (searchMatches.length === 0) return;
+    const nextIdx =
+      effectiveMatchIdx >= searchMatches.length - 1 ? 0 : effectiveMatchIdx + 1;
+    setActiveMatchId(searchMatches[nextIdx]);
+  }
 
   const filteredContacts = useMemo(() => {
     const q = normalizeSearch(contactSearch);
@@ -727,15 +852,26 @@ export function ChatWorkspace() {
     selectedRoom,
   ]);
 
-  // Auto-scroll ke bawah saat pesan baru masuk
+  // Scroll otomatis ke pesan hasil pencarian yang sedang dipilih
   useEffect(() => {
+    if (!msgSearchOpen || !activeMatchMsgId) return;
+    const el = msgNodeRefs.current.get(activeMatchMsgId);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [activeMatchMsgId, msgSearchOpen]);
+
+  // Auto-scroll ke bawah saat pesan baru masuk (ditunda saat sedang mencari pesan)
+  useEffect(() => {
+    if (msgSearchOpen && normalizedMsgSearch) return;
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, selectedRoom]);
+  }, [messages.length, selectedRoom, msgSearchOpen, normalizedMsgSearch]);
 
   function openRoom(room: SelectedRoom) {
     setSelectedRoom(room);
     setReplyTo(null);
     setChatError(null);
+    setMsgSearchOpen(false);
+    setMsgSearchQuery("");
+    setActiveMatchId(null);
     setMobileShowThread(true);
   }
 
@@ -1313,20 +1449,155 @@ export function ChatWorkspace() {
               )}
             </div>
 
-            {activePeer && (
-              <Button
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
                 type="button"
-                variant="sales"
-                size="sm"
-                className="h-9 shrink-0"
-                onClick={() => void startCall(activePeer)}
-                disabled={callState !== "idle"}
+                onClick={() => (msgSearchOpen ? closeMsgSearch() : openMsgSearch())}
+                title={
+                  msgSearchOpen
+                    ? "Tutup pencarian pesan"
+                    : selectedRoom.type === "group"
+                      ? "Cari pesan di grup"
+                      : "Cari pesan di obrolan ini"
+                }
+                aria-label={
+                  msgSearchOpen
+                    ? "Tutup pencarian pesan"
+                    : "Cari pesan"
+                }
+                aria-pressed={msgSearchOpen}
+                className={cn(
+                  "pressable flex h-9 w-9 shrink-0 items-center justify-center rounded-md border transition-colors cursor-pointer",
+                  msgSearchOpen
+                    ? "border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]"
+                    : "border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
+                )}
               >
-                <Phone className="h-4 w-4" strokeWidth={1.75} />
-                <span className="hidden sm:inline">Telepon</span>
-              </Button>
-            )}
+                <Search className="h-4 w-4" strokeWidth={1.75} />
+              </button>
+
+              {activePeer && (
+                <Button
+                  type="button"
+                  variant="sales"
+                  size="sm"
+                  className="h-9 shrink-0"
+                  onClick={() => void startCall(activePeer)}
+                  disabled={callState !== "idle"}
+                >
+                  <Phone className="h-4 w-4" strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Telepon</span>
+                </Button>
+              )}
+            </div>
           </header>
+
+          {/* Bar Pencarian Pesan */}
+          {msgSearchOpen && (
+            <div
+              role="search"
+              aria-label="Cari pesan"
+              className="flex shrink-0 items-center gap-1.5 border-b border-[#E2E8F0] bg-white px-3 py-2"
+            >
+              <div className="relative min-w-0 flex-1">
+                <Search
+                  className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
+                  strokeWidth={1.75}
+                />
+                <input
+                  ref={msgSearchInputRef}
+                  type="text"
+                  value={msgSearchQuery}
+                  onChange={(e) => {
+                    setMsgSearchQuery(e.target.value);
+                    setActiveMatchId(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      closeMsgSearch();
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      if (e.shiftKey) jumpToNewerMatch();
+                      else jumpToOlderMatch();
+                    }
+                  }}
+                  placeholder={
+                    selectedRoom.type === "group"
+                      ? "Cari pesan atau pengirim di grup..."
+                      : "Cari pesan di obrolan ini..."
+                  }
+                  className="h-9 w-full rounded-md border border-[#CBD5E1] bg-[#F8FAFC] pl-8 pr-7 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#0F766E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20"
+                />
+                {msgSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMsgSearchQuery("");
+                      setActiveMatchId(null);
+                      msgSearchInputRef.current?.focus();
+                    }}
+                    aria-label="Hapus kata kunci pencarian"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                )}
+              </div>
+
+              {normalizedMsgSearch && (
+                <span
+                  title={
+                    messages.length >= 120
+                      ? "Mencari di 120 pesan terbaru"
+                      : undefined
+                  }
+                  className={cn(
+                    "shrink-0 px-1 font-mono text-[11px] font-medium tabular-nums whitespace-nowrap",
+                    searchMatches.length === 0
+                      ? "text-[#BE123C]"
+                      : "text-[#475569]"
+                  )}
+                >
+                  {searchMatches.length === 0
+                    ? "0 hasil"
+                    : `${effectiveMatchIdx + 1} / ${searchMatches.length}`}
+                </span>
+              )}
+
+              <div className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={jumpToOlderMatch}
+                  disabled={searchMatches.length === 0}
+                  title="Hasil sebelumnya (Enter)"
+                  aria-label="Hasil sebelumnya"
+                  className="flex h-8 w-8 items-center justify-center rounded-md border border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A] disabled:opacity-40 cursor-pointer"
+                >
+                  <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  onClick={jumpToNewerMatch}
+                  disabled={searchMatches.length === 0}
+                  title="Hasil berikutnya (Shift+Enter)"
+                  aria-label="Hasil berikutnya"
+                  className="flex h-8 w-8 items-center justify-center rounded-md border border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A] disabled:opacity-40 cursor-pointer"
+                >
+                  <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  onClick={closeMsgSearch}
+                  title="Tutup pencarian (Esc)"
+                  aria-label="Tutup pencarian"
+                  className="flex h-8 w-8 items-center justify-center rounded-md text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
+                >
+                  <X className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Isi Pesan */}
           <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-3 sm:p-3.5 space-y-2.5">
@@ -1356,6 +1627,9 @@ export function ChatWorkspace() {
                 const replyTarget = msg.reply_to_id
                   ? messageMap.get(msg.reply_to_id)
                   : undefined;
+                const isSearchMatch = msgSearchOpen && searchMatchSet.has(msg.id);
+                const isActiveSearchMatch =
+                  isSearchMatch && activeMatchMsgId === msg.id;
 
                 // Kartu riwayat panggilan suara (menyesuaikan sudut pandang penelepon vs penerima)
                 if (msg.message_type === "call" && !msg.is_deleted) {
@@ -1370,7 +1644,13 @@ export function ChatWorkspace() {
                           ? PhoneOutgoing
                           : PhoneIncoming;
                   return (
-                    <div key={msg.id}>
+                    <div
+                      key={msg.id}
+                      ref={(el) => {
+                        if (el) msgNodeRefs.current.set(msg.id, el);
+                        else msgNodeRefs.current.delete(msg.id);
+                      }}
+                    >
                       {showDateDivider && (
                         <div className="my-3 flex justify-center">
                           <span className="rounded border border-[#E2E8F0] bg-white px-2.5 py-0.5 text-[10px] font-medium text-[#64748B]">
@@ -1381,16 +1661,26 @@ export function ChatWorkspace() {
                       <div className="flex justify-center py-1">
                         <div
                           className={cn(
-                            "flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+                            "flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-shadow",
                             display.tone === "danger"
                               ? "border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]"
                               : display.tone === "neutral"
                                 ? "border-[#CBD5E1] bg-[#F1F5F9] text-[#475569]"
-                                : "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
+                                : "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]",
+                            isActiveSearchMatch &&
+                              "ring-2 ring-amber-400 ring-offset-1"
                           )}
                         >
                           <CallIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                          <span className="font-medium">{display.label}</span>
+                          <span className="font-medium">
+                            {isSearchMatch
+                              ? renderHighlightedText(
+                                  display.label,
+                                  msgSearchQuery,
+                                  isActiveSearchMatch
+                                )
+                              : display.label}
+                          </span>
                           <span className="font-mono text-[10px] opacity-80 tabular-nums">
                             {formatTimeWIB(msg.created_at)}
                           </span>
@@ -1411,7 +1701,13 @@ export function ChatWorkspace() {
                 }
 
                 return (
-                  <div key={msg.id}>
+                  <div
+                    key={msg.id}
+                    ref={(el) => {
+                      if (el) msgNodeRefs.current.set(msg.id, el);
+                      else msgNodeRefs.current.delete(msg.id);
+                    }}
+                  >
                     {showDateDivider && (
                       <div className="my-3 flex justify-center">
                         <span className="rounded border border-[#E2E8F0] bg-white px-2.5 py-0.5 text-[10px] font-medium text-[#64748B]">
@@ -1442,17 +1738,27 @@ export function ChatWorkspace() {
                       >
                         <div
                           className={cn(
-                            "min-w-0 max-w-[92%] overflow-hidden rounded-xl px-3 py-2 text-xs md:max-w-[72%]",
+                            "min-w-0 max-w-[92%] overflow-hidden rounded-xl px-3 py-2 text-xs transition-shadow md:max-w-[72%]",
                             msg.is_deleted
                               ? "border border-[#E2E8F0] bg-[#F1F5F9] italic text-[#64748B]"
                               : isOwn
                                 ? "bg-[#0F766E] text-white"
-                                : "border border-[#E2E8F0] bg-white text-[#0F172A]"
+                                : "border border-[#E2E8F0] bg-white text-[#0F172A]",
+                            isActiveSearchMatch &&
+                              "ring-2 ring-amber-400 ring-offset-1"
                           )}
                         >
                           {!isOwn && selectedRoom.type === "group" && (
                             <p className="mb-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-[#0F766E]">
-                              <span className="truncate">{sender?.full_name ?? "Pengguna"}</span>
+                              <span className="truncate">
+                                {isSearchMatch
+                                  ? renderHighlightedText(
+                                      sender?.full_name ?? "Pengguna",
+                                      msgSearchQuery,
+                                      isActiveSearchMatch
+                                    )
+                                  : (sender?.full_name ?? "Pengguna")}
+                              </span>
                               <span className="shrink-0 rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1 py-0 text-[9px] font-medium text-[#475569]">
                                 {sender?.role === "admin" ? "Admin" : "Sales"}
                               </span>
@@ -1493,7 +1799,15 @@ export function ChatWorkspace() {
                           )}
 
                           <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
-                            {msg.is_deleted ? "Pesan telah dihapus" : msg.body}
+                            {msg.is_deleted
+                              ? "Pesan telah dihapus"
+                              : isSearchMatch
+                                ? renderHighlightedText(
+                                    msg.body,
+                                    msgSearchQuery,
+                                    isActiveSearchMatch
+                                  )
+                                : msg.body}
                           </p>
 
                           <div
